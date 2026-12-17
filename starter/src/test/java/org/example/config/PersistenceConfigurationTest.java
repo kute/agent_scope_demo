@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.zaxxer.hikari.HikariDataSource;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionMode;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.VersionedState;
@@ -15,6 +17,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import javax.sql.DataSource;
 import org.example.component.PermissionConfig;
@@ -96,6 +99,41 @@ class PersistenceConfigurationTest {
                     assertEquals("spring-wired", agentStateStore
                             .get("u1", "s2", "agent_state", AgentState.class)
                             .orElseThrow().getSummary());
+                });
+    }
+
+    @Test
+    void agentStatePropertiesShouldControlContextTrimmingThroughSpringChain() {
+        Path databaseFile = tempDir.resolve("trimming.db");
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class))
+                .withUserConfiguration(PersistenceConfiguration.class)
+                .withBean(PermissionContextState.class,
+                        () -> PermissionConfig.create(PermissionMode.DEFAULT, tempDir))
+                .withPropertyValues(
+                        "spring.datasource.url=jdbc:sqlite:" + databaseFile.toAbsolutePath(),
+                        "spring.datasource.driver-class-name=org.sqlite.JDBC",
+                        "demo.agent-state.context-keep-messages=2")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    AgentStateStore store = context.getBean(AgentStateStore.class);
+                    AgentState state = AgentState.builder()
+                            .userId("u1")
+                            .sessionId("s1")
+                            .context(List.of(
+                                    new UserMessage("u1"),
+                                    new UserMessage("u2"),
+                                    new UserMessage("u3")))
+                            .build();
+
+                    store.save("u1", "s1", "agent_state", state);
+
+                    AgentState loaded = store
+                            .get("u1", "s1", "agent_state", AgentState.class)
+                            .orElseThrow();
+                    assertThat(loaded.getContext())
+                            .extracting(msg -> ((TextBlock) msg.getContent().get(0)).getText())
+                            .containsExactly("u2", "u3");
                 });
     }
 }

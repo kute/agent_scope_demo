@@ -83,6 +83,12 @@ demo:
     # 权限模式：DEFAULT / ACCEPT_EDITS / EXPLORE / BYPASS / DONT_ASK
     permission-mode: DEFAULT
 
+  # ===== AgentState 落库配置 =====
+  # 落库前保留的上下文消息条数（包含 compaction 摘要消息；0 表示关闭裁剪）
+  # 默认 40 略高于 Harness 的压缩触发阈值（30 条）；作用是压缩关闭/失败时的持久化兜底
+  agent-state:
+    context-keep-messages: ${DEMO_AGENT_STATE_CONTEXT_KEEP_MESSAGES:40}
+
 logging:
   level:
     root: WARN

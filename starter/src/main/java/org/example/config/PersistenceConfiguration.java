@@ -12,18 +12,18 @@ import javax.sql.DataSource;
 import org.example.persistence.JdbcPermissionStateStore;
 import org.example.persistence.PermissionAwareAgentStateStore;
 import org.example.persistence.PermissionStateStore;
+import org.example.persistence.TrimmingAgentStateStore;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
  * 数据库持久化装配：AgentState 与权限状态统一落库（默认 SQLite，支持多数据库）。
  *
- * <p>与 caigou-agent 的 {@code AgentStateStoreConfiguration} 思路一致：
- * 直接使用 AgentScope 官方 JDBC 扩展的 {@link JdbcAgentStateStore} 持有 {@link DataSource} 落库；
- * 区别在于本示例需要支持多数据库并默认使用 SQLite，因此选用官方
- * {@code agentscope-extensions-jdbc}（方言 SPI 自动识别 SQLite / MySQL / PostgreSQL / H2），
- * 而不是仅限 MySQL 的 {@code MysqlAgentStateStore}。
+ * <p>直接使用 AgentScope 官方 JDBC 扩展的 {@link JdbcAgentStateStore} 持有 {@link DataSource} 落库。
+ * 通过官方 {@code agentscope-extensions-jdbc} 的方言 SPI 自动识别 SQLite / MySQL / PostgreSQL / H2，
+ * 默认使用 SQLite，切换数据库只需修改数据源配置并引入对应驱动依赖。
  *
  * <p>切换数据库只需修改 {@code application.yml} 中的 {@code spring.datasource.*}：
  * <ul>
@@ -38,8 +38,12 @@ import org.springframework.context.annotation.Configuration;
  *       带 version 列支持乐观并发（CAS）；</li>
  *   <li>{@code agentscope_permission_state}：按 (userId, sessionId) 保存权限模式、规则与工作目录 JSON。</li>
  * </ul>
+ *
+ * <p>AgentState 落库链路：{@code JdbcAgentStateStore -> TrimmingAgentStateStore -> PermissionAwareAgentStateStore}。
+ * 落库前按 {@code demo.agent-state.context-keep-messages} 裁剪上下文。
  */
 @Configuration
+@EnableConfigurationProperties(AgentStateProperties.class)
 public class PersistenceConfiguration {
 
     /**
@@ -81,6 +85,7 @@ public class PersistenceConfiguration {
      *   <li>通过官方 {@link AbstractJdbcDialect} 的 SPI 自动探测数据库方言（SQLite / MySQL /
      *       PostgreSQL / H2）；</li>
      *   <li>用官方 {@link JdbcAgentStateStore} 持久化 AgentState（自动创建 {@code agentscope_sessions} 表）；</li>
+     *   <li>用 {@link TrimmingAgentStateStore} 在落库前裁剪上下文，避免状态 JSON 无限膨胀；</li>
      *   <li>用 {@link PermissionAwareAgentStateStore} 把 AgentState 存储与权限状态存储组合起来，
      *       实现新会话注入默认权限、已有会话以数据库权限为准、权限变更自动落库。</li>
      * </ol>
@@ -89,7 +94,8 @@ public class PersistenceConfiguration {
     public AgentStateStore agentStateStore(
             DataSource dataSource,
             PermissionStateStore permissionStateStore,
-            PermissionContextState defaultPermission) {
+            PermissionContextState defaultPermission,
+            AgentStateProperties stateProperties) {
         AbstractJdbcDialect dialect = AbstractJdbcDialect.from(dataSource)
                 // 关闭 builder 的自动建表，只让 JdbcAgentStateStore 创建会话状态表，
                 // 避免顺带创建本示例未使用的 store / snapshot 表。
@@ -97,11 +103,14 @@ public class PersistenceConfiguration {
                 .build();
         JdbcAgentStateStore jdbcAgentStateStore =
                 new JdbcAgentStateStore(dataSource, dialect, true);
+        AgentStateStore trimmingStore = new TrimmingAgentStateStore(
+                jdbcAgentStateStore, stateProperties.getContextKeepMessages());
         System.out.println("[persistence] 数据库方言=" + dialect.getClass().getSimpleName()
                 + "，状态表=" + dialect.sessionStateTableName()
-                + "，权限表=" + JdbcPermissionStateStore.TABLE_NAME);
+                + "，权限表=" + JdbcPermissionStateStore.TABLE_NAME
+                + "，落库保留消息数=" + stateProperties.getContextKeepMessages());
         return new PermissionAwareAgentStateStore(
-                jdbcAgentStateStore, permissionStateStore, defaultPermission);
+                trimmingStore, permissionStateStore, defaultPermission);
     }
 
     /** 将 {@code jdbc:sqlite:<path>} 中的数据库文件目录提前创建好。 */

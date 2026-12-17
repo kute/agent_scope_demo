@@ -1,0 +1,89 @@
+# ============================================================================
+# AgentScope Java 2.0.5 基础 Agent 示例配置（Spring Boot）
+#
+# 启动方式（需要 JDK 17+）：
+#   本地敏感配置（模型 api-key / base-url 等）放在 application-local.yml 中（已加入 .gitignore，不提交）
+#   也可通过环境变量配置：export DEMO_MODEL_API_KEY=sk-xxxx
+#   mvn -q -pl starter spring-boot:run
+#   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--chat
+#   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.agent.sandbox-enabled=true
+#
+# 所有属性由 org.example.config.AgentProperties 绑定并校验。
+# ============================================================================
+spring:
+  application:
+    name: agent-score-demo
+  profiles:
+    # 默认激活 local profile，加载本地 application-local.yml（该文件不入库，缺失时使用下面的默认配置）
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  main:
+    banner-mode: "off"
+  # ===== 数据库持久化（AgentState + 权限状态）=====
+  # 默认使用 SQLite：数据库文件保存在 .agentscope/agentscope.db（目录与数据表启动时自动创建）。
+  # 支持 SQLite / MySQL / PostgreSQL / H2：替换 url、driver-class-name、username、password 即可，
+  # 数据库方言由 PersistenceConfiguration 依据 JDBC 元数据自动探测；MySQL/PostgreSQL/H2 需引入对应驱动依赖。
+  datasource:
+    url: jdbc:sqlite:.agentscope/agentscope.db
+    driver-class-name: org.sqlite.JDBC
+    # MySQL 示例：
+    # url: jdbc:mysql://127.0.0.1:3306/agent_demo?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    # driver-class-name: com.mysql.cj.jdbc.Driver
+    # username: root
+    # password: change-me
+    # PostgreSQL 示例：
+    # url: jdbc:postgresql://127.0.0.1:5432/agent_demo
+    # driver-class-name: org.postgresql.Driver
+    # username: postgres
+    # password: change-me
+    # H2 示例（文件模式）：
+    # url: jdbc:h2:file:.agentscope/agent_demo
+    # driver-class-name: org.h2.Driver
+    # username: sa
+    # password:
+
+demo:
+  # ===== 模型配置（由 ModelProperties 绑定，前缀 demo.model）=====
+  # 支持 application.yml / application-local.yml、环境变量 DEMO_MODEL_API_KEY、
+  # 命令行参数 --demo.model.api-key=... 等 Spring 属性来源。
+  # 敏感的 api-key / base-url 等配置请放在 application-local.yml（已忽略，不提交）。
+  # provider 可选值：dashscope（阿里云百炼）/ openai（OpenAI 官方及所有 OpenAI 兼容接口/网关）
+  model:
+    provider: ${DEMO_MODEL_PROVIDER:dashscope}
+    # 兼容 DEMO_MODEL_API_KEY / DASHSCOPE_API_KEY 环境变量；留空时应用仍可启动，仅打印离线组件说明
+    api-key: ${DEMO_MODEL_API_KEY:${DASHSCOPE_API_KEY:}}
+    model-name: ${DEMO_MODEL_NAME:qwen-plus}
+    base-url: ${DEMO_MODEL_BASE_URL:}
+    stream: ${DEMO_MODEL_STREAM:true}
+
+  agent:
+    name: score-demo-agent
+    agent-id: score-demo-agent
+    description: 用于演示 AgentScope Java 2.0.5 核心组件与 Harness 能力的 Spring Boot 示例 Agent
+    system-prompt: |
+      你是一个基于 AgentScope Java 2.0.5 构建的演示助手。
+      请优先使用中文回答，必要时调用工具获取真实结果；需要用户确认的操作先说明原因。
+    max-iters: 12
+
+    # 工作区模板在 starter/src/main/resources/workspace-template/，
+    # 启动时由 WorkspaceInitializer 复制到下面目录（已存在的文件不会覆盖）。
+    workspace: .agentscope/workspace
+    max-context-tokens: 8000
+
+    # 各 Harness 能力开关
+    compaction-enabled: true
+    memory-enabled: true
+    plan-mode-enabled: true
+    skills-enabled: true
+    subagents-enabled: true
+
+    # 文件系统：false=本地 + shell；true=Docker 沙箱（需本机 Docker 可用）
+    sandbox-enabled: ${SANDBOX_ENABLED:false}
+    sandbox-image: ${SANDBOX_IMAGE:ubuntu:24.04}
+
+    # 权限模式：DEFAULT / ACCEPT_EDITS / EXPLORE / BYPASS / DONT_ASK
+    permission-mode: DEFAULT
+
+logging:
+  level:
+    root: WARN
+    org.example: INFO

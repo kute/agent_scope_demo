@@ -21,10 +21,10 @@ import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.example.demo.channel.ChannelDemo;
 import org.example.scaffold.component.EventPrinter;
+import org.example.scaffold.model.config.ModelConfig;
+import org.example.scaffold.model.service.ModelConfigService;
 import org.example.scaffold.properties.AgentProperties;
-import org.example.scaffold.properties.ModelProperties;
 import org.example.demo.init.DemoPermissionPolicy;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -52,21 +52,21 @@ public class AgentDemoRunner implements ApplicationRunner {
 
     /** Agent 配置（由 application.yml 的 demo.agent.* 绑定）。 */
     private final AgentProperties properties;
-    /** 模型配置（由 application.yml 的 demo.model.* 绑定）。 */
-    private final ModelProperties modelProperties;
-    /** 条件装配的 HarnessAgent：未配置 API Key 时 provider 中不存在 Bean。 */
-    private final ObjectProvider<HarnessAgent> agentProvider;
+    /** 模型配置服务：数据库优先、demo.model.* 兜底，支持运行期热刷新。 */
+    private final ModelConfigService modelConfigService;
+    /** HarnessAgent 单例 Bean（模型未配置时仍会创建，Runner 通过 hasActiveModel 判断离线模式）。 */
+    private final HarnessAgent agent;
     /** Channel 演示组件。 */
     private final ChannelDemo channelDemo;
 
     public AgentDemoRunner(
             AgentProperties properties,
-            ModelProperties modelProperties,
-            ObjectProvider<HarnessAgent> agentProvider,
+            ModelConfigService modelConfigService,
+            HarnessAgent agent,
             ChannelDemo channelDemo) {
         this.properties = properties;
-        this.modelProperties = modelProperties;
-        this.agentProvider = agentProvider;
+        this.modelConfigService = modelConfigService;
+        this.agent = agent;
         this.channelDemo = channelDemo;
     }
 
@@ -80,10 +80,9 @@ public class AgentDemoRunner implements ApplicationRunner {
         // 用于验证同一个 Agent 装配既能自动跑完整演示，也能接收终端输入。
         boolean chatMode = args.containsOption("chat");
 
-        // 1. 从 Spring 容器获取 HarnessAgent：ObjectProvider#getIfAvailable 能兼容条件装配缺失，
-        // 未配置 demo.model.api-key 时 agentModel / harnessAgent 不创建，返回 null 后进入离线说明模式。
-        HarnessAgent agent = agentProvider.getIfAvailable();
-        if (agent == null) {
+        // 1. 判断模型是否已激活：数据库 agentscope_model_config 无启用配置且 demo.model.api-key 为空时，
+        //    ModelConfigService 会在启动时标记为离线，Runner 打印离线说明（不调用模型）。
+        if (!modelConfigService.hasActiveModel()) {
             printOfflineGuide();
             return;
         }
@@ -110,12 +109,22 @@ public class AgentDemoRunner implements ApplicationRunner {
     // ==================================================================================
 
     private void printAgentOverview(HarnessAgent agent) {
+        ModelConfig activeModel = modelConfigService.currentConfig()
+                .orElseThrow(() -> new IllegalStateException("模型未激活，无法打印模型概览"));
         log.info("\n========== 概览：Agent 组件与 Harness 能力 ==========");
         // 验证点：getName / getAgentId / getMaxIters 读取 Agent 配置结果（名称、ID、最大 ReAct 迭代轮数）。
         log.info("Agent 名称          : {}", agent.getName());
         log.info("Agent ID            : {}", agent.getAgentId());
-        log.info("模型                : {} / {}（配置前缀 demo.model.*）",
-                modelProperties.getProvider(), modelProperties.getModelName());
+        // 验证点：模型配置来源可能是数据库 agentscope_model_config（字段为空时继承 demo.model.*）
+        // 或 Spring 配置 demo.model.* 兜底；API Key 仅展示脱敏摘要。
+        log.info("模型                : {} / {}（来源：{}，base-url={}，apiKey={}）",
+                activeModel.provider(),
+                activeModel.modelName(),
+                activeModel.source() == ModelConfig.Source.DATABASE
+                        ? "数据库 agentscope_model_config"
+                        : "Spring 配置 demo.model.*",
+                activeModel.baseUrl() == null ? "(默认)" : activeModel.baseUrl(),
+                activeModel.maskedApiKey());
         log.info("最大迭代轮数        : {}", agent.getMaxIters());
         // 验证点：getWorkspaceManager().getWorkspace() 返回 Harness 的工作区根目录；
         // getWorkspaceManager().getFilesystem() 返回当前文件系统实现（Local / Docker 沙箱）。
@@ -441,23 +450,26 @@ public class AgentDemoRunner implements ApplicationRunner {
     // ==================================================================================
 
     private void printOfflineGuide() {
-        log.info("\n[提示] Spring 属性 demo.model.api-key 为空，当前仅展示离线说明。");
+        log.info("\n[提示] 未找到可用模型配置（数据库 agentscope_model_config 无启用记录且 demo.model.api-key 为空），当前仅展示离线说明。");
         log.info("配置方式（任选其一）：");
-        log.info("  1) application.yml（或 application-local.yml）：demo.model.api-key: sk-xxxxxx");
-        log.info("  2) 环境变量（Spring 宽松绑定）：export DEMO_MODEL_API_KEY=sk-xxxxxx");
-        log.info("  3) 兼容占位：export DASHSCOPE_API_KEY=sk-xxxxxx");
-        log.info("  4) 命令行参数：--demo.model.api-key=sk-xxxxxx");
+        log.info("  1) 数据库：通过 ModelConfigService#saveConfig 写入 agentscope_model_config（API Key 需先配置加密环境变量"
+                + " AGENTSCOPE_MODEL_CRYPTO_PASSWORD / AGENTSCOPE_MODEL_CRYPTO_SALT，以 ENC1: 密文入库）");
+        log.info("  2) application.yml（或 application-local.yml）：demo.model.api-key: sk-xxxxxx");
+        log.info("  3) 环境变量（Spring 宽松绑定）：export DEMO_MODEL_API_KEY=sk-xxxxxx");
+        log.info("  4) 兼容占位：export DASHSCOPE_API_KEY=sk-xxxxxx");
+        log.info("  5) 命令行参数：--demo.model.api-key=sk-xxxxxx");
         log.info("  # 可选属性：demo.model.provider（dashscope / openai）/ demo.model.model-name / demo.model.base-url / demo.model.stream");
-        log.info("  # 注意：provider=openai 时必须配置 demo.model.base-url（OpenAI 兼容端点，如 https://api.openai.com/v1）");
+        log.info("  # 注意：provider=openai 时必须配置 base-url（OpenAI 兼容端点，如 https://api.openai.com/v1）");
         log.info("\n离线组件地图（对应 Spring Bean / 代码位置）：");
         log.info("  智能体              -> AgentConfiguration#harnessAgent（HarnessAgent Bean）");
         log.info("  消息与事件          -> component.EventPrinter / AgentDemoRunner#printMessageDemo");
         log.info("  Middleware          -> AuditLogMiddleware / StopOnAllDeniedMiddleware（Spring Bean）");
-        log.info("  Model               -> AgentConfiguration#agentModel（条件装配的 Model Bean）");
+        log.info("  Model               -> ModelConfiguration（ModelConfigService + ModelProvider + ReloadableModel）");
         log.info("  Permission System   -> PermissionContextState Bean / DeleteNoteTool");
         log.info("  Tool                -> WorkspaceTools / DeleteNoteTool（Spring Bean，注册进 Toolkit）");
         log.info("  上下文与 AgentState -> RuntimeContext + JdbcAgentStateStore Bean（数据库持久化，默认 SQLite）");
         log.info("  权限持久化          -> PermissionAwareAgentStateStore + JdbcPermissionStateStore Bean（权限表 agentscope_permission_state）");
+        log.info("  模型配置持久化      -> JdbcModelConfigStore（模型配置表 agentscope_model_config，单条默认配置）");
         log.info("  Harness 架构        -> HarnessAgent.builder() 装配（AgentConfiguration）");
         log.info("  上下文压缩          -> CompactionConfig + ToolResultEvictionConfig（AgentConfiguration）");
         log.info("  工作区 Workspace    -> 脚手架钩子 WorkspaceInitializer + 演示初始化 DemoWorkspaceInitializer");

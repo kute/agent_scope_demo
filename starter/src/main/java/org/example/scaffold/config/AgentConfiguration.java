@@ -5,10 +5,6 @@ import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.skill.repository.ClasspathSkillRepository;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.tool.Toolkit;
-import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
-import io.agentscope.extensions.model.dashscope.formatter.DashScopeChatFormatter;
-import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.agentscope.extensions.model.openai.formatter.OpenAIChatFormatter;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.spec.LocalFilesystemSpec;
@@ -34,20 +30,22 @@ import org.example.scaffold.component.tools.DeleteNoteTool;
 import org.example.scaffold.component.tools.WorkspaceTools;
 import org.example.scaffold.persistence.config.PersistenceConfiguration;
 import org.example.scaffold.properties.AgentProperties;
-import org.example.scaffold.properties.ModelProperties;
 import org.example.scaffold.workspace.WorkspaceInitializer;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 
 /**
  * Spring 装配中心：把截图要求的全部核心组件与 Harness 能力交给 Spring 容器管理。
  *
  * <p>设计原则（以 AgentScope 2.0.5 官方文档为主，仅用 Spring 做 Bean 管理与配置绑定）：
  * <ul>
- *   <li><b>配置</b>：{@link AgentProperties} 绑定 {@code demo.agent.*}，{@link ModelProperties} 绑定 {@code demo.model.*}；</li>
- *   <li><b>Model</b>：{@link #agentModel} 按 {@link ModelProperties} 显式构建 {@code DashScopeChatModel}；</li>
+ *   <li><b>配置</b>：{@link AgentProperties} 绑定 {@code demo.agent.*}；模型配置由
+ *       {@code ModelConfiguration} 负责（数据库 {@code agentscope_model_config} 优先，
+ *       {@code demo.model.*} 兜底，支持运行期热刷新）；</li>
+ *   <li><b>Model</b>：注入可重载的 {@code ReloadableModel}（实现 {@link Model}），
+ *       由 {@code ModelConfigService} 在启动时加载并按配置构建 DashScope / OpenAI 兼容客户端；</li>
  *   <li><b>Tool</b>：{@link WorkspaceTools}、{@link DeleteNoteTool} 声明为 Bean，统一注册进 {@link Toolkit}；</li>
  *   <li><b>Middleware</b>：{@link AuditLogMiddleware}、{@link StopOnAllDeniedMiddleware} 声明为 Bean 并挂载；</li>
  *   <li><b>Permission System</b>：{@link PermissionContextState} 默认权限模板由可选 Bean 提供
@@ -57,68 +55,13 @@ import org.springframework.context.annotation.Configuration;
  *       超大工具结果落盘、记忆、文件系统 / 沙箱、子 Agent、技能、计划模式。</li>
  * </ul>
  *
- * <p>当 {@code demo.model.api-key} 未配置时，{@code agentModel} 与 {@code harnessAgent}
- * 两个 Bean 不会创建（条件装配），应用仍能正常启动并打印离线组件说明。
+ * <p>当数据库没有启用的模型配置且 {@code demo.model.api-key} 为空时，{@code ReloadableModel}
+ * 处于未配置状态，演示 Runner 根据 {@code ModelConfigService#hasActiveModel()} 进入离线说明模式；
+ * 此时真正调用模型会得到明确的配置指引异常。
  */
 @Slf4j
 @Configuration
 public class AgentConfiguration {
-
-    /**
-     * 模型 Bean：按 {@code demo.model.provider} 选择对应厂商的 ChatModel Builder 创建模型。
-     *
-     * <p>支持的 provider：
-     * <ul>
-     *   <li>{@code dashscope}（默认）：阿里云百炼，{@link DashScopeChatModel}，如 {@code qwen-plus}；</li>
-     *   <li>{@code openai}：OpenAI 官方及所有 OpenAI 兼容接口（DeepSeek、内部网关、vLLM 等），
-     *       使用 {@link OpenAIChatModel}，{@code base-url} 指向兼容端点即可。</li>
-     * </ul>
-     *
-     * <p>API Key、模型名、端点、是否流式等全部来自 Spring 属性 {@link ModelProperties}
-     * （前缀 {@code demo.model}）。仅当 {@code demo.model.api-key} 非空时注册。
-     */
-    @Bean
-    @ConditionalOnExpression("'${demo.model.api-key:}'.trim().length() > 0")
-    public Model agentModel(ModelProperties model) {
-        String provider = model.getProvider() == null || model.getProvider().isBlank()
-                ? "dashscope"
-                : model.getProvider().trim().toLowerCase();
-        String baseUrl = model.getBaseUrl() == null || model.getBaseUrl().isBlank()
-                ? null
-                : model.getBaseUrl().trim();
-        return switch (provider) {
-            case "dashscope" -> {
-                DashScopeChatModel.Builder builder = DashScopeChatModel.builder()
-                        .apiKey(model.getApiKey())
-                        .modelName(model.getModelName())
-                        .stream(model.isStream())
-                        .formatter(new DashScopeChatFormatter());
-                if (baseUrl != null) {
-                    builder.baseUrl(baseUrl);
-                }
-                yield builder.build();
-            }
-            case "openai" -> {
-                // OpenAI 兼容接口（OpenAI 官方 / DeepSeek / 企业内网网关 / vLLM 等）：
-                // base-url 必填（例如 https://api.openai.com/v1 或内部网关地址），
-                // endpointPath 使用扩展默认值（/chat/completions）。
-                if (baseUrl == null) {
-                    throw new IllegalArgumentException(
-                            "provider=openai 时必须配置 demo.model.base-url（例如 https://api.openai.com/v1）");
-                }
-                OpenAIChatModel.Builder builder = OpenAIChatModel.builder()
-                        .apiKey(model.getApiKey())
-                        .baseUrl(baseUrl)
-                        .modelName(model.getModelName())
-                        .stream(model.isStream())
-                        .formatter(new OpenAIChatFormatter());
-                yield builder.build();
-            }
-            // 后续接入 Gemini / Anthropic / Ollama 时，在此增加对应 case 并引入扩展依赖即可。
-            default -> throw new IllegalArgumentException(
-                    "不支持的模型提供方: " + provider + "（当前示例支持: dashscope、openai）");
-        };
-    }
 
     /**
      * 自定义工具（注解式）：依赖、时区、计算器、保存笔记。
@@ -157,13 +100,15 @@ public class AgentConfiguration {
     /**
      * 核心 Bean：按官方 2.0.5 {@code HarnessAgent.builder()} 装配完整 Agent。
      *
-     * <p>依赖注入说明：参数中的各 Bean 均由 Spring 管理。工作区准备通过可选的
+     * <p>依赖注入说明：参数中的各 Bean 均由 Spring 管理。{@code agentModel} 为可重载的
+     * {@code ReloadableModel}，通过 {@code @DependsOn("modelConfigService")} 确保启动时先完成
+     * 数据库 / Spring 模型配置加载再构建 Agent。工作区准备通过可选的
      * {@link WorkspaceInitializer} 钩子完成：演示环境由 {@code DemoWorkspaceInitializer} 复制示例模板；
      * 生产环境通常已提前准备完备，未提供该 Bean 时仅确保工作区目录存在。
      * {@code destroyMethod = "close"} 让容器关闭时释放 Agent 资源。
      */
     @Bean(destroyMethod = "close")
-    @ConditionalOnExpression("'${demo.model.api-key:}'.trim().length() > 0")
+    @DependsOn("modelConfigService")
     public HarnessAgent harnessAgent(
             AgentProperties properties,
             Model agentModel,

@@ -18,10 +18,15 @@
     </properties>
 
     <dependencies>
-        <!-- Spring Boot 核心能力：IoC 容器、外部化配置（@ConfigurationProperties）、ApplicationRunner、条件装配等 -->
+        <!-- Spring Boot 核心能力：IoC 容器、外部化配置（@ConfigurationProperties）、ApplicationRunner 等 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+        <!-- HTTP 接口：为模型配置管理提供 REST Controller（内嵌 Tomcat + Spring MVC + Jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
         <!-- 配置校验支持（@Validated / @NotBlank 等），用于校验 application.yml 中的 Agent 配置 -->
         <dependency>

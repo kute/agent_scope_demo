@@ -15,13 +15,13 @@ import javax.sql.DataSource;
  *
  * <p>应用本身不会自动建表，所有测试库都必须先执行初始化脚本，与 README「数据库初始化」保持一致。
  */
-final class SqlScriptRunner {
+public final class SqlScriptRunner {
 
     private SqlScriptRunner() {
     }
 
     /** 读取并执行 classpath 下的 SQL 初始化脚本（按分号拆分语句，忽略 {@code --} 注释行）。 */
-    static void execute(DataSource dataSource, String classpathScript) {
+    public static void execute(DataSource dataSource, String classpathScript) {
         for (String sql : loadStatements(classpathScript)) {
             try (Connection connection = dataSource.getConnection();
                     Statement statement = connection.createStatement()) {

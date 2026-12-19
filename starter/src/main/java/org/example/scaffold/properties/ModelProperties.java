@@ -6,9 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * 模型配置，绑定 {@code application.yml} 中的 {@code demo.model.*}。
+ * 模型兜底配置，绑定 {@code application.yml} 中的 {@code demo.model.*}。
  *
- * <p>独立的 Spring Properties Bean：API Key、模型名、端点、是否流式等全部由 Spring 外部化配置管理，
+ * <p>独立的 Spring Properties Bean：API Key、模型名、端点、是否流式等由 Spring 外部化配置管理，
  * 支持以下任意来源（优先级从高到低）：
  * <ul>
  *   <li>命令行参数：{@code --demo.model.api-key=sk-xxx}；</li>
@@ -17,8 +17,9 @@ import org.springframework.validation.annotation.Validated;
  *   <li>其他 Spring PropertySource（配置中心、测试属性等）。</li>
  * </ul>
  *
- * <p>API Key 留空时应用仍可启动：{@code agentModel} 与 {@code harnessAgent} Bean
- * 通过条件装配跳过，由 Runner 打印离线组件说明。
+ * <p>运行时由 {@code ModelConfigService} 与数据库 {@code agentscope_model_config} 合并：
+ * 数据库存在启用配置时优先使用数据库（空字段继承本配置），否则整体回退到本配置。
+ * 合并后仍无可用 API Key 时应用仍可启动，Runner 打印离线组件说明。
  */
 @Data
 @Validated
@@ -29,7 +30,7 @@ public class ModelProperties {
     @NotBlank
     private String provider = "dashscope";
 
-    /** API Key；为空时进入离线说明模式。 */
+    /** API Key；数据库与本配置均无 Key 时进入离线说明模式。 */
     private String apiKey = "";
 
     /** 模型名称。 */

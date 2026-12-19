@@ -9,8 +9,12 @@
 #   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.agent.sandbox-enabled=true
 #
 # 脚手架属性由 org.example.scaffold.properties.AgentProperties 绑定并校验；
-# 脚手架层属性（agentscope.state.*）由 org.example.scaffold.properties.AgentStateProperties 绑定并校验。
+# 脚手架层属性（agentscope.state.* / agentscope.model.crypto.*）分别由 AgentStateProperties、ModelCryptoProperties 绑定。
+# HTTP 管理接口默认监听 8080，可通过 SERVER_PORT 或 --server.port 覆盖。
 # ============================================================================
+server:
+  port: ${SERVER_PORT:8080}
+
 spring:
   application:
     name: agent-score-demo
@@ -19,7 +23,7 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:local}
   main:
     banner-mode: "off"
-  # ===== 数据库（AgentState + 权限状态）=====
+  # ===== 数据库（AgentState + 权限状态 + 模型配置）=====
   # 默认使用 SQLite：数据库文件为 .agentscope/agentscope.db（启动时只创建所在目录）。
   # 建表由 resources/db/schema-*.sql 完成，应用不会自动建表；
   # 首次启动前请按 README「数据库初始化」执行对应脚本，否则启动会快速失败并给出提示。
@@ -45,14 +49,16 @@ spring:
     # password:
 
 demo:
-  # ===== 模型配置（由 ModelProperties 绑定，前缀 demo.model）=====
+  # ===== 模型兜底配置（由 ModelProperties 绑定，前缀 demo.model）=====
+  # 生效优先级：数据库 agentscope_model_config 启用配置（字段为空时继承本段） > 本段配置。
+  # 数据库无启用配置或字段为空时，回退到以下 Spring 属性：
   # 支持 application.yml / application-local.yml、环境变量 DEMO_MODEL_API_KEY、
   # 命令行参数 --demo.model.api-key=... 等 Spring 属性来源。
   # 敏感的 api-key / base-url 等配置请放在 application-local.yml（已忽略，不提交）。
   # provider 可选值：dashscope（阿里云百炼）/ openai（OpenAI 官方及所有 OpenAI 兼容接口/网关）
   model:
     provider: ${DEMO_MODEL_PROVIDER:dashscope}
-    # 兼容 DEMO_MODEL_API_KEY / DASHSCOPE_API_KEY 环境变量；留空时应用仍可启动，仅打印离线组件说明
+    # 兼容 DEMO_MODEL_API_KEY / DASHSCOPE_API_KEY 环境变量；数据库与此处均无 Key 时进入离线说明模式
     api-key: ${DEMO_MODEL_API_KEY:${DASHSCOPE_API_KEY:}}
     model-name: ${DEMO_MODEL_NAME:qwen-plus}
     base-url: ${DEMO_MODEL_BASE_URL:}
@@ -91,8 +97,15 @@ logging:
     root: WARN
     org.example: INFO
 
-# ===== AgentState 落库配置（脚手架层，前缀 agentscope.state）=====
+# ===== 模型配置加密（脚手架层，前缀 agentscope.model.crypto）=====
+# 数据库 agentscope_model_config.api_key_encrypted 只存 ENC1: 前缀 AES-256-GCM 密文；
+# 写入 / 读取密文需要同时配置主口令与盐值（推荐通过环境变量注入，不要提交到仓库）。
+# password 至少 16 个字符；salt 为至少 16 位的偶数长度十六进制字符串。
 agentscope:
+  model:
+    crypto:
+      password: ${AGENTSCOPE_MODEL_CRYPTO_PASSWORD:}
+      salt: ${AGENTSCOPE_MODEL_CRYPTO_SALT:}
   state:
     # 落库前保留的上下文消息条数（包含 compaction 摘要消息；0 表示关闭裁剪）
     # 默认 40 略高于 Harness 的压缩触发阈值（30 条）；作用是压缩关闭/失败时的持久化兜底

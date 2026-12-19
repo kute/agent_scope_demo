@@ -42,3 +42,20 @@ CREATE TABLE IF NOT EXISTS agentscope_permission_state (
   updated_at      BIGINT       NOT NULL,
   PRIMARY KEY (user_id, session_id)
 );
+
+-- ---------------------------------------------------------------------------
+-- 表 3：模型配置表（JdbcModelConfigStore 读写）
+-- 单条默认配置，主键固定为 1；字段为空表示继承 demo.model.* 兜底配置。
+-- api_key_encrypted 只保存 ENC1: 前缀的 AES-256-GCM 密文，不保存明文。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_model_config (
+  id                INTEGER      NOT NULL PRIMARY KEY,
+  provider          VARCHAR(32)  NOT NULL DEFAULT '',
+  model_name        VARCHAR(128) NOT NULL DEFAULT '',
+  base_url          VARCHAR(512),
+  api_key_encrypted TEXT,
+  stream            INTEGER,
+  enabled           INTEGER      NOT NULL DEFAULT 1,
+  updated_at        BIGINT       NOT NULL,
+  updated_by        VARCHAR(64)
+);

@@ -31,25 +31,6 @@ sqlite3 .agentscope/agentscope.db < starter/src/main/resources/db/schema-sqlite.
 | `db/schema-sqlite.sql` | SQLite（默认） |
 | `db/schema-mysql.sql` | MySQL / MariaDB |
 
-#### 从旧版本升级（`user_key` → `user_id`）
-
-旧版本脚手架创建的权限表列名为 `user_key`，当前代码使用 `user_id`。`CREATE TABLE IF NOT EXISTS`
-不会修改已存在的表，因此旧库启动时会报 `no such column: user_id`，并提示执行迁移脚本。
-保留数据时执行对应迁移脚本（仅需一次，执行前先备份）：
-
-```bash
-# SQLite
-cp .agentscope/agentscope.db .agentscope/agentscope.db.bak
-sqlite3 .agentscope/agentscope.db \
-  < starter/src/main/resources/db/migration-sqlite-user-key-to-user-id.sql
-
-# MySQL / MariaDB
-# mysql -h 127.0.0.1 -u root -p agent_demo \
-#   < starter/src/main/resources/db/migration-mysql-user-key-to-user-id.sql
-```
-
-本地数据无需保留时，也可以直接删除数据库文件后重新执行 `db/schema-sqlite.sql`。
-
 ### 1. 配置模型
 
 Spring Properties，前缀 `demo.model`；不配置 API Key 也能启动并打印离线组件说明：
@@ -136,7 +117,7 @@ starter/src/main/java/org/example
 资源目录：
 
 - `starter/src/main/resources/application.yml`：全部外部化配置
-- `starter/src/main/resources/db/`：数据库初始化脚本（`schema-*.sql`）与旧版结构迁移脚本（`migration-*.sql`）
+- `starter/src/main/resources/db/`：数据库初始化脚本（`schema-*.sql`）
 - `starter/src/main/resources/workspace-template/`：工作区模板（AGENTS.md、MEMORY.md、knowledge/、skills/、subagents/、tools.json）
 - `starter/src/main/resources/skills/`：classpath 技能仓库示例
 

@@ -66,25 +66,9 @@ public final class PermissionSql {
              ORDER BY session_id
             """;
 
-    /**
-     * 启动时校验权限表是否已初始化：只读、无参数。
-     *
-     * <p>这里显式引用 {@code user_id} 列，既校验表是否存在，也校验表结构是否为当前版本；
-     * 旧版 {@code user_key} 结构会在此处快速失败，并给出迁移提示。
-     */
+    /** 启动时校验权限表是否存在：只读、无参数。 */
     public static final String PROBE = """
             SELECT user_id
-              FROM agentscope_permission_state
-             WHERE 1 = 0
-            """;
-
-    /**
-     * 启动时探测旧版表结构（列名为 {@code user_key}）。
-     *
-     * <p>仅用于在启动失败时给出迁移提示，不会修改表结构。
-     */
-    public static final String LEGACY_PROBE = """
-            SELECT user_key
               FROM agentscope_permission_state
              WHERE 1 = 0
             """;

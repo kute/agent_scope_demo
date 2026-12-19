@@ -31,12 +31,6 @@ public class JdbcPermissionStateStore implements PermissionStateStore {
     private static final String SCHEMA_HINT =
             "请先执行 starter/src/main/resources/db/schema-*.sql 初始化数据库表（见 README「数据库初始化」）";
 
-    /** 旧版结构（user_key 列）的迁移提示。 */
-    private static final String LEGACY_SCHEMA_HINT =
-            "检测到旧版权限表结构（列名为 user_key，当前代码使用 user_id）。"
-                    + "请执行 starter/src/main/resources/db/migration-*-user-key-to-user-id.sql 完成迁移，"
-                    + "或删除本地数据库后重新执行 db/schema-*.sql（见 README「数据库初始化」）";
-
     private final DataSource dataSource;
 
     public JdbcPermissionStateStore(DataSource dataSource) {
@@ -51,22 +45,8 @@ public class JdbcPermissionStateStore implements PermissionStateStore {
                 ResultSet ignored = statement.executeQuery()) {
             // 能正常执行查询即代表表已存在。
         } catch (SQLException e) {
-            if (isLegacySchema()) {
-                throw new IllegalStateException(LEGACY_SCHEMA_HINT, e);
-            }
             throw new IllegalStateException(
                     "权限状态表未初始化: " + PermissionSql.TABLE_NAME + "。" + SCHEMA_HINT, e);
-        }
-    }
-
-    /** 探测是否为旧版表结构（存在 user_key 列），仅用于输出更准确的启动失败提示。 */
-    private boolean isLegacySchema() {
-        try (Connection connection = dataSource.getConnection();
-                PreparedStatement statement = connection.prepareStatement(PermissionSql.LEGACY_PROBE);
-                ResultSet ignored = statement.executeQuery()) {
-            return true;
-        } catch (SQLException ignored) {
-            return false;
         }
     }
 

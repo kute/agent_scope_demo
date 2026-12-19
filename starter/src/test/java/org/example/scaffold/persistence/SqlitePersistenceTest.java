@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.agentscope.core.permission.PermissionBehavior;
@@ -19,8 +18,6 @@ import io.agentscope.extensions.jdbc.dialect.AbstractJdbcDialect;
 import io.agentscope.extensions.jdbc.dialect.vendor.SqliteDialect;
 import io.agentscope.extensions.jdbc.state.JdbcAgentStateStore;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.Statement;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -257,40 +254,5 @@ class SqlitePersistenceTest {
         PermissionContextState persisted = permissionStore.find("u1", "legacy").orElseThrow();
         assertEquals(PermissionMode.DEFAULT, persisted.getMode());
         assertTrue(persisted.getAllowRules().containsKey("calculate"));
-    }
-
-    @Test
-    void legacyUserKeySchemaShouldFailFastWithMigrationHint() throws Exception {
-        SQLiteDataSource dataSource = new SQLiteDataSource();
-        dataSource.setUrl("jdbc:sqlite:" + tempDir.resolve("legacy.db").toAbsolutePath());
-        // 模拟旧版本建表语句：主键列仍为 user_key
-        try (Connection connection = dataSource.getConnection();
-                Statement statement = connection.createStatement()) {
-            statement.execute("""
-                    CREATE TABLE agentscope_permission_state (
-                      user_key        VARCHAR(191) NOT NULL,
-                      session_id      VARCHAR(191) NOT NULL,
-                      mode            VARCHAR(32)  NOT NULL,
-                      permission_data TEXT         NOT NULL,
-                      updated_at      BIGINT       NOT NULL,
-                      PRIMARY KEY (user_key, session_id)
-                    )
-                    """);
-            statement.execute("""
-                    INSERT INTO agentscope_permission_state
-                        (user_key, session_id, mode, permission_data, updated_at)
-                    VALUES ('u1', 's-legacy', 'DEFAULT', '{}', 0)
-                    """);
-        }
-
-        IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> new JdbcPermissionStateStore(dataSource));
-        assertTrue(error.getMessage().contains("user_key"));
-        assertTrue(error.getMessage().contains("migration-*-user-key-to-user-id.sql"));
-
-        // 执行迁移脚本后表结构升级为当前版本，旧数据保留
-        SqlScriptRunner.execute(dataSource, "db/migration-sqlite-user-key-to-user-id.sql");
-        JdbcPermissionStateStore migratedStore = new JdbcPermissionStateStore(dataSource);
-        assertTrue(migratedStore.exists("u1", "s-legacy"));
     }
 }

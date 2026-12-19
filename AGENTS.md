@@ -53,9 +53,9 @@ mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--chat
 
 ### 数据库与持久化
 
-- 建表 DDL 只维护在 `starter/src/main/resources/db/schema-*.sql`，应用启动时只校验表结构、不自动建表；缺表或旧结构必须快速失败并给出迁移提示。
+- 建表 DDL 只维护在 `starter/src/main/resources/db/schema-*.sql`，应用启动时只校验表结构、不自动建表；缺表必须快速失败并给出初始化提示。
 - 权限表 DML 集中定义在 `PermissionSql`，统一使用 `?` 占位符与 `PreparedStatement` 绑定参数。
-- 修改表结构时同步更新 `db/schema-*.sql`、迁移脚本（`db/migration-*.sql`）、README 与相关测试。
+- 修改表结构时同步更新 `db/schema-*.sql`、README 与相关测试。
 - `.agentscope/`、`.codegraph/` 及 `application-local.yml` 等本地文件不提交。
 
 ### Git

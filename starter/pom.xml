@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.example</groupId>
-        <artifactId>agent_score_demo</artifactId>
+        <artifactId>agent_scope_demo</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
 
@@ -40,6 +40,8 @@
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-harness</artifactId>
         </dependency>
+
+<!--        模型依赖-->
         <!-- DashScope 模型扩展：提供 DashScopeChatModel（阿里云百炼，qwen 系列） -->
         <dependency>
             <groupId>io.agentscope</groupId>
@@ -50,6 +52,7 @@
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-extensions-model-openai</artifactId>
         </dependency>
+
         <!-- AgentScope JDBC 扩展：官方 JdbcAgentStateStore，通过方言 SPI 支持 SQLite / MySQL / PostgreSQL / H2 -->
         <dependency>
             <groupId>io.agentscope</groupId>
@@ -64,6 +67,10 @@
         <dependency>
             <groupId>org.xerial</groupId>
             <artifactId>sqlite-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
         </dependency>
         <!-- 测试：JUnit 5 + Spring Boot Test -->
         <dependency>

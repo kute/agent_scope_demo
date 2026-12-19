@@ -8,7 +8,8 @@
 #   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--chat
 #   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.agent.sandbox-enabled=true
 #
-# 所有属性由 org.example.config.AgentProperties 绑定并校验。
+# 脚手架属性由 org.example.scaffold.properties.AgentProperties 绑定并校验；
+# 脚手架层属性（agentscope.state.*）由 org.example.scaffold.properties.AgentStateProperties 绑定并校验。
 # ============================================================================
 spring:
   application:
@@ -18,10 +19,12 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:local}
   main:
     banner-mode: "off"
-  # ===== 数据库持久化（AgentState + 权限状态）=====
-  # 默认使用 SQLite：数据库文件保存在 .agentscope/agentscope.db（目录与数据表启动时自动创建）。
-  # 支持 SQLite / MySQL / PostgreSQL / H2：替换 url、driver-class-name、username、password 即可，
-  # 数据库方言由 PersistenceConfiguration 依据 JDBC 元数据自动探测；MySQL/PostgreSQL/H2 需引入对应驱动依赖。
+  # ===== 数据库（AgentState + 权限状态）=====
+  # 默认使用 SQLite：数据库文件为 .agentscope/agentscope.db（启动时只创建所在目录）。
+  # 建表由 resources/db/schema-*.sql 完成，应用不会自动建表；
+  # 首次启动前请按 README「数据库初始化」执行对应脚本，否则启动会快速失败并给出提示。
+  # 支持 SQLite / MySQL / PostgreSQL / H2：替换 url、driver-class-name、username、password，
+  # 并引入对应 JDBC 驱动依赖；数据库方言由 agentscope-extensions-jdbc 自动探测。
   datasource:
     url: jdbc:sqlite:.agentscope/agentscope.db
     driver-class-name: org.sqlite.JDBC
@@ -83,13 +86,14 @@ demo:
     # 权限模式：DEFAULT / ACCEPT_EDITS / EXPLORE / BYPASS / DONT_ASK
     permission-mode: DEFAULT
 
-  # ===== AgentState 落库配置 =====
-  # 落库前保留的上下文消息条数（包含 compaction 摘要消息；0 表示关闭裁剪）
-  # 默认 40 略高于 Harness 的压缩触发阈值（30 条）；作用是压缩关闭/失败时的持久化兜底
-  agent-state:
-    context-keep-messages: ${DEMO_AGENT_STATE_CONTEXT_KEEP_MESSAGES:40}
-
 logging:
   level:
     root: WARN
     org.example: INFO
+
+# ===== AgentState 落库配置（脚手架层，前缀 agentscope.state）=====
+agentscope:
+  state:
+    # 落库前保留的上下文消息条数（包含 compaction 摘要消息；0 表示关闭裁剪）
+    # 默认 40 略高于 Harness 的压缩触发阈值（30 条）；作用是压缩关闭/失败时的持久化兜底
+    context-keep-messages: ${AGENTSCOPE_STATE_CONTEXT_KEEP_MESSAGES:40}

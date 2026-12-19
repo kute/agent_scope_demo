@@ -1,7 +1,7 @@
 package org.example;
 
-import org.example.config.AgentProperties;
-import org.example.config.ModelProperties;
+import org.example.scaffold.properties.AgentProperties;
+import org.example.scaffold.properties.ModelProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;

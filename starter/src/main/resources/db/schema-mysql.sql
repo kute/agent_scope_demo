@@ -1,0 +1,39 @@
+-- ============================================================================
+-- AgentScope 脚手架数据库初始化脚本（MySQL / MariaDB）
+--
+-- 使用方式：首次启动应用前执行一次（脚本可重复执行）。
+--   mysql -h 127.0.0.1 -u root -p agent_demo < starter/src/main/resources/db/schema-mysql.sql
+--
+-- 说明：
+--   1. 建表由部署方执行，应用启动时不再自动创建任何表；
+--   2. agentscope_sessions 的表结构必须与 agentscope-extensions-jdbc 2.0.5 的
+--      MysqlDialect#sessionStateCreateTableDdls 保持一致，升级扩展版本时请同步核对；
+--   3. 大文本列使用 LONGTEXT，避免 TEXT（64KB）放不下完整对话历史。
+-- ============================================================================
+
+-- ---------------------------------------------------------------------------
+-- 表 1：AgentState 状态表（官方 JdbcAgentStateStore 读写）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_sessions (
+  session_id  VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,
+  state_key   VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,
+  item_index  INT          NOT NULL DEFAULT 0,
+  state_data  LONGTEXT     NOT NULL,
+  version     BIGINT       NOT NULL DEFAULT 0,
+  created_at  DATETIME     DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (session_id, state_key, item_index),
+  INDEX idx_agentscope_sessions_session (session_id)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 表 2：会话权限状态表（JdbcPermissionStateStore 读写）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_permission_state (
+  user_id         VARCHAR(191) NOT NULL,
+  session_id      VARCHAR(191) NOT NULL,
+  mode            VARCHAR(32)  NOT NULL,
+  permission_data LONGTEXT     NOT NULL,
+  updated_at      BIGINT       NOT NULL,
+  PRIMARY KEY (user_id, session_id)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

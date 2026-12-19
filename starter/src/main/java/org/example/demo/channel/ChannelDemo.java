@@ -54,24 +54,29 @@ public class ChannelDemo {
     public void run(HarnessAgent agent, Consumer<AgentEvent> onEvent) {
         log.info("\n========== 演示：Channel（会话路由与流式事件） ==========");
 
-        // 绑定 ChatUiChannel：内部自动创建 Gateway、注册 Agent 并注入 Channel。
+        // 绑定 ChatUiChannel：agent.channel(...) 会惰性创建内部 Gateway、注册当前 Agent 并注入 Channel；
+        // 返回的 ChatUiChannel 是 Gateway 的聊天渠道入口，调用它等价于 UI 通过 HTTP/SSE 发消息。
         ChatUiChannel chat = agent.channel(ChatUiChannel.create());
 
+        // 会话标识组合：userId 决定用户命名空间，sessionId 决定该用户下的独立会话。
         String user1 = "demo-user-alice";
         String user2 = "demo-user-bob";
         String aliceSession = "channel-alice-main";
         String bobSession = "channel-bob-main";
         String aliceTopicSession = "channel-alice-topic-2";
 
-        // 用户 alice 的第一轮消息（同步调用，返回最终 Msg）。
+        // 用户 alice 的第一轮消息：验证 ChatUiChannel#send 的同步发送与最终 Msg 返回。
+        // chat.send(...) 经 Gateway 路由到 (user1, aliceSession)；.block() 订阅 Mono 并等待完整回复。
         log.info("[channel] alice 发送: 你好，请记住我叫 Alice，我喜欢简洁的回答。");
         Msg reply1 = chat.send(
                         unattendedOptions(agent, user1, aliceSession),
                         "你好，请记住我叫 Alice，我喜欢简洁的回答。")
                 .block();
+        // 验证点：回复非空，且可通过 Msg#getTextContent() 提取最终文本（此次会触发 memory_save 写长期记忆）。
         log.info("[channel] alice 收到: {}", reply1 == null ? "(空)" : reply1.getTextContent());
 
-        // 同一个 userId + sessionId 再次发送：Agent 能看到上一轮内容。
+        // 第二轮复用同一 (userId, sessionId)：验证 Channel 把同一会话路由到同一 Agent 状态，
+        // Agent 应记得上一轮“我叫 Alice”的内容（跨轮次上下文保持）。
         log.info("\n[channel] alice 继续: 我刚才说我叫什么？");
         Msg reply2 = chat.send(
                         unattendedOptions(agent, user1, aliceSession),
@@ -79,7 +84,7 @@ public class ChannelDemo {
                 .block();
         log.info("[channel] alice 收到: {}", reply2 == null ? "(空)" : reply2.getTextContent());
 
-        // 另一个 userId：独立会话，不应知道 alice 的信息。
+        // 切换到另一个 userId + sessionId：验证会话隔离——bob 的会话不应看到 alice 的对话内容。
         log.info("\n[channel] bob 发送: 我刚才说我叫什么？");
         Msg reply3 = chat.send(
                         unattendedOptions(agent, user2, bobSession),
@@ -87,8 +92,9 @@ public class ChannelDemo {
                 .block();
         log.info("[channel] bob 收到: {}", reply3 == null ? "(空)" : reply3.getTextContent());
 
-        // 流式接口：sendStream 返回与 agent.streamEvents 一致的 AgentEvent 流。
-        // SendOptions.of(userId, sessionId) 展示“同一用户多个独立会话”的用法。
+        // 流式接口：验证 ChatUiChannel#sendStream 返回与 agent.streamEvents 一致的 AgentEvent 流。
+        // 同一用户 alice 换用 aliceTopicSession，演示“一个用户拥有多个独立会话”；
+        // doOnNext(onEvent) 把事件逐条转给回调，blockLast() 阻塞等待流结束。
         log.info("\n[channel] 使用 SendOptions.of(user, session) 流式发送:");
         chat.sendStream(
                         unattendedOptions(agent, user1, aliceTopicSession),
@@ -106,11 +112,17 @@ public class ChannelDemo {
      * 已显式 ALLOW 的工具（如 {@code memory_save}）不受影响。
      */
     private SendOptions unattendedOptions(HarnessAgent agent, String userId, String sessionId) {
+        // RuntimeContext 用 (userId, sessionId) 标识会话；这里显式构建后同时用于权限切换与发送选项，
+        // 确保两者指向同一个会话，而不是依赖框架自动派生 sessionId。
         RuntimeContext ctx = RuntimeContext.builder()
                 .userId(userId)
                 .sessionId(sessionId)
                 .build();
+        // 验证/目的：把该会话权限模式切到 DONT_ASK，未显式 ALLOW 的 ASK 决策会降级为 DENY，
+        // 因此同步 chat.send 不会因等待人工确认而暂停；已 ALLOW 的 memory_save / memory_get 不受影响。
         agent.setPermissionMode(ctx, PermissionMode.DONT_ASK);
+        // 验证点：SendOptions.of(userId, sessionId) 显式指定稳定会话 ID；
+        // withRuntimeContext(ctx) 把同一个 RuntimeContext 绑定到本次发送，保证路由与权限设置作用于该会话。
         return SendOptions.of(userId, sessionId).withRuntimeContext(ctx);
     }
 }

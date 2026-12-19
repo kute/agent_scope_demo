@@ -22,7 +22,11 @@ public class DemoPermissionConfiguration {
      */
     @Bean
     public PermissionContextState permissionContextState(AgentProperties properties) {
+        // 以应用启动目录作为演示项目目录，规范化成绝对路径后写入权限上下文的可访问工作目录。
+        // 验证点：权限配置来自 Spring 属性（demo.agent.permission-mode），且能被 PersistenceConfiguration 的
+        // ObjectProvider<PermissionContextState> 发现并作为新会话默认权限注入。
         Path projectDir = Path.of("").toAbsolutePath().normalize();
+        // 调用演示权限模板构建 PermissionContextState：模式 + ALLOW/ASK 规则 + 额外工作目录。
         return DemoPermissionPolicy.create(properties.getPermissionMode(), projectDir);
     }
 }

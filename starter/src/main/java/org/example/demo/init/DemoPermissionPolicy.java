@@ -44,8 +44,13 @@ public final class DemoPermissionPolicy {
      * @param projectDir 允许访问的项目目录（作为额外工作目录）
      */
     public static PermissionContextState create(PermissionMode mode, Path projectDir) {
+        // PermissionContextState.Builder 是官方权限上下文的装配入口：
+        // 设置默认模式 + 按工具名注册 ALLOW / ASK / DENY 规则 + 声明可访问工作目录。
         PermissionContextState.Builder builder = PermissionContextState.builder()
+                // 未传模式时回落到 DEFAULT（规则未命中时默认 ASK）；演示可用 demo.agent.permission-mode 覆盖。
                 .mode(mode == null ? PermissionMode.DEFAULT : mode)
+                // ALLOW 规则示例：只读/低风险自定义工具，命中后无需人工确认直接执行。
+                // PermissionRule(toolName, ruleContent, behavior, source)：ruleContent=null 表示匹配该工具所有参数。
                 .addAllowRule(
                         "get_current_time",
                         new PermissionRule("get_current_time", null, PermissionBehavior.ALLOW, "demo-policy"))
@@ -55,24 +60,32 @@ public final class DemoPermissionPolicy {
                 .addAllowRule(
                         "save_note",
                         new PermissionRule("save_note", null, PermissionBehavior.ALLOW, "demo-policy"))
+                // Harness 长期记忆工具也显式 ALLOW：Channel 演示用同步 send 无人值守调用，
+                // 不放开会在 memory_save 时触发 HITL 暂停（RequireUserConfirmEvent）导致 send 报错。
                 .addAllowRule(
                         "memory_save",
                         new PermissionRule("memory_save", null, PermissionBehavior.ALLOW, "demo-policy"))
                 .addAllowRule(
                         "memory_get",
                         new PermissionRule("memory_get", null, PermissionBehavior.ALLOW, "demo-policy"))
+                // ASK 规则示例：敏感操作交给 HITL，模型调用时会暂停并发出 RequireUserConfirmEvent，
+                // 需调用方收集 ConfirmResult 后通过 Msg.METADATA_CONFIRM_RESULTS 恢复执行。
                 .addAskRule(
                         "delete_note",
                         new PermissionRule("delete_note", null, PermissionBehavior.ASK, "demo-policy"))
+                // Harness 内置 shell 工具 execute：显式 ASK，演示对高风险内置工具的人工确认流程。
                 .addAskRule(
                         "execute",
                         new PermissionRule("execute", null, PermissionBehavior.ASK, "demo-policy"));
 
         if (projectDir != null) {
+            // 声明额外工作目录：权限系统据此判断文件类工具是否位于允许访问的范围内，
+            // 主要服务于 ACCEPT_EDITS 等模式下对文件工具自动放行的范围计算。
             builder.addWorkingDirectory(
                     projectDir.toString(),
                     new AdditionalWorkingDirectory(projectDir.toString(), "projectSettings"));
         }
+        // 构建不可变 PermissionContextState，作为新会话的初始权限上下文（持久化到权限表）。
         return builder.build();
     }
 
@@ -81,6 +94,7 @@ public final class DemoPermissionPolicy {
         if (state == null) {
             return "(未配置权限上下文)";
         }
+        // 读取 PermissionContextState 的当前模式与三类规则名，验证规则确实写入上下文（按工具名分组展示）。
         return "模式=" + state.getMode() + '\n'
                 + "ALLOW 规则=" + ruleNames(state.getAllowRules()) + '\n'
                 + "ASK   规则=" + ruleNames(state.getAskRules()) + '\n'

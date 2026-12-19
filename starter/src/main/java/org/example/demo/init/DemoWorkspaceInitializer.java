@@ -47,30 +47,36 @@ public class DemoWorkspaceInitializer implements WorkspaceInitializer {
      * 之后 Agent 构建前通过 {@link WorkspaceInitializer#initialize(Path)} 再次调用时，已存在的文件不会覆盖。
      */
     public DemoWorkspaceInitializer(AgentProperties properties) throws IOException {
+        // 读取 Spring 绑定的 demo.agent.workspace（默认 .agentscope/workspace），转为绝对路径并规范化。
+        // 构造阶段直接初始化：即使未配置 API Key、HarnessAgent 未创建，也能在离线说明模式看到完整工作区。
         initialize(properties.getWorkspace().toAbsolutePath().normalize());
     }
 
     @Override
     public void initialize(Path workspace) throws IOException {
+        // 先确保工作区根目录存在；HarnessAgent 构建时会以该目录作为工作区（AGENTS.md / 记忆 / 技能等的事实来源）。
         Files.createDirectories(workspace);
-        // 笔记目录：自定义工具 save_note / delete_note 的读写位置。
+        // 笔记目录：自定义工具 save_note / delete_note 的读写位置（演示 1 会验证保存与删除笔记）。
         Files.createDirectories(workspace.resolve("notes"));
-        // 计划目录：Plan Mode 下模型通过 plan_write 写入 plans/PLAN.md。
+        // 计划目录：Plan Mode 下模型通过 plan_write 写入 plans/PLAN.md（演示 4 会检查该文件是否生成）。
         Files.createDirectories(workspace.resolve("plans"));
 
         ClassLoader cl = DemoWorkspaceInitializer.class.getClassLoader();
         for (String relative : TEMPLATE_FILES) {
             Path target = workspace.resolve(relative);
+            // 已存在的文件不覆盖：重复启动保持幂等，也允许运行期由 Agent 演化工作区文件（如 MEMORY.md）。
             if (Files.exists(target)) {
                 continue;
             }
             String resource = "workspace-template/" + relative;
+            // 从 classpath 模板复制示例工作区文件（AGENTS.md、MEMORY.md、知识、技能、子 Agent、tools.json）。
             try (InputStream in = cl.getResourceAsStream(resource)) {
                 if (in == null) {
                     log.error("[workspace] 未找到模板资源: {}", resource);
                     continue;
                 }
                 Files.createDirectories(target.getParent());
+                // 复制模板内容到工作区，供 HarnessAgent 加载人设、长期记忆入口、技能与子 Agent 声明。
                 Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
                 log.info("[workspace] 已初始化文件: {}", workspace.relativize(target));
             }

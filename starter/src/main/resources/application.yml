@@ -47,6 +47,20 @@ spring:
     # driver-class-name: org.h2.Driver
     # username: sa
     # password:
+  # ===== Kafka 命令队列 / 事件日志（异步 run 执行链路）=====
+  # 默认实现 demo.run.queue/event-log=kafka；本地/单测可显式切换为 memory。
+  # 生产安全认证（SASL/SSL）只通过环境变量或 application-local.yml 注入，不写入仓库。
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      retries: 5
+      properties:
+        enable.idempotence: true
+        compression.type: lz4
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
 
 demo:
   # ===== 模型兜底配置（由 ModelProperties 绑定，前缀 demo.model）=====
@@ -142,6 +156,56 @@ demo:
     public-paths:
       - /health
       - /actuator/health
+
+  # ===== 长任务 Run / Worker / SSE（RunProperties，前缀 demo.run）=====
+  # 默认实现使用 Kafka 命令队列与事件日志；单测/本地内存模式可覆盖 queue/event-log=memory。
+  # 生产敏感配置（Kafka SASL/SSL 认证等）只通过 spring.kafka.* 与环境变量/application-local.yml 注入。
+  run:
+    role: ${DEMO_RUN_ROLE:all}
+    queue: ${DEMO_RUN_QUEUE:kafka}
+    event-log: ${DEMO_RUN_EVENT_LOG:kafka}
+    default-user-id: ${DEMO_RUN_DEFAULT_USER_ID:local-user}
+    max-active-per-user: ${DEMO_RUN_MAX_ACTIVE_PER_USER:2}
+    create-rate-limit-per-minute: ${DEMO_RUN_CREATE_RATE_LIMIT_PER_MINUTE:30}
+    max-input-chars: ${DEMO_RUN_MAX_INPUT_CHARS:8000}
+    max-attempts: ${DEMO_RUN_MAX_ATTEMPTS:3}
+    run-timeout: ${DEMO_RUN_TIMEOUT:30m}
+    lease-duration: ${DEMO_RUN_LEASE_DURATION:60s}
+    lease-renew-interval: ${DEMO_RUN_LEASE_RENEW_INTERVAL:15s}
+    reaper-interval: ${DEMO_RUN_REAPER_INTERVAL:15s}
+    queued-stale-threshold: ${DEMO_RUN_QUEUED_STALE_THRESHOLD:30s}
+    shutdown-grace: ${DEMO_RUN_SHUTDOWN_GRACE:20s}
+    sse-heartbeat: ${DEMO_RUN_SSE_HEARTBEAT:15s}
+    sse-idle-db-check: ${DEMO_RUN_SSE_IDLE_DB_CHECK:5s}
+    event-coalesce-window: ${DEMO_RUN_EVENT_COALESCE_WINDOW:80ms}
+    event-coalesce-max-chars: ${DEMO_RUN_EVENT_COALESCE_MAX_CHARS:512}
+    memory-queue-capacity: ${DEMO_RUN_MEMORY_QUEUE_CAPACITY:1000}
+    memory-event-max-events: ${DEMO_RUN_MEMORY_EVENT_MAX_EVENTS:10000}
+    memory-event-retention: ${DEMO_RUN_MEMORY_EVENT_RETENTION:2h}
+    kafka:
+      commands-topic: ${DEMO_RUN_KAFKA_COMMANDS_TOPIC:agent.runs.commands}
+      events-topic: ${DEMO_RUN_KAFKA_EVENTS_TOPIC:agent.runs.events}
+      dlt-topic: ${DEMO_RUN_KAFKA_DLT_TOPIC:agent.runs.commands.dlt}
+      consumer-group-id: ${DEMO_RUN_KAFKA_CONSUMER_GROUP_ID:agent-run-worker}
+      topic-partitions: ${DEMO_RUN_KAFKA_TOPIC_PARTITIONS:6}
+      topic-replicas: ${DEMO_RUN_KAFKA_TOPIC_REPLICAS:1}
+      commands-retention: ${DEMO_RUN_KAFKA_COMMANDS_RETENTION:7d}
+      events-retention: ${DEMO_RUN_KAFKA_EVENTS_RETENTION:2h}
+      dlt-retention: ${DEMO_RUN_KAFKA_DLT_RETENTION:14d}
+      produce-timeout: ${DEMO_RUN_KAFKA_PRODUCE_TIMEOUT:10s}
+      consumer-concurrency: ${DEMO_RUN_KAFKA_CONSUMER_CONCURRENCY:2}
+      max-poll-records: ${DEMO_RUN_KAFKA_MAX_POLL_RECORDS:1}
+      auto-create-topics: ${DEMO_RUN_KAFKA_AUTO_CREATE_TOPICS:true}
+      topic-cleanup-policy-compact-delete: ${DEMO_RUN_KAFKA_TOPIC_CLEANUP_POLICY_COMPACT_DELETE:false}
+
+  # ===== 会话数据保留清理（RetentionProperties，前缀 demo.retention）=====
+  # 默认关闭；开启后按 cron 分批删除过期消息与终态 run（不删除 QUEUED / RUNNING）。
+  retention:
+    enabled: ${DEMO_RETENTION_ENABLED:false}
+    cron: ${DEMO_RETENTION_CRON:0 30 3 * * *}
+    message-days: ${DEMO_RETENTION_MESSAGE_DAYS:90}
+    run-days: ${DEMO_RETENTION_RUN_DAYS:30}
+    batch-size: ${DEMO_RETENTION_BATCH_SIZE:500}
 
 logging:
   level:

@@ -528,37 +528,56 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
         String content = active.outputSnapshot();
         long now = clock.millis();
         String outputMessageId = null;
-        if (!content.isBlank()) {
-            outputMessageId = UUID.randomUUID().toString();
-            try {
-                messageStore.save(new ConversationMessage(
-                        outputMessageId,
-                        active.sessionId,
-                        active.runId,
-                        active.userId,
-                        "ASSISTANT",
-                        content,
-                        "text",
-                        null,
-                        now));
-            } catch (RuntimeException e) {
-                log.error("[worker] 保存输出消息失败：runId={}，error={}",
-                        active.runId, e.getClass().getSimpleName());
-                finalizeFailure(active, "MESSAGE_SAVE_FAILED", "保存输出消息失败");
+        boolean saveFailed = false;
+        boolean completed = false;
+        RunEvent convergedCancel = null;
+        // 与下线中止互斥：避免“已保存输出消息但终态 CAS 被 releaseLease 抢先”产生孤立助手消息。
+        synchronized (active.finalizeLock) {
+            if (active.abandoned) {
                 return;
             }
+            if (!content.isBlank()) {
+                outputMessageId = UUID.randomUUID().toString();
+                try {
+                    messageStore.save(new ConversationMessage(
+                            outputMessageId,
+                            active.sessionId,
+                            active.runId,
+                            active.userId,
+                            "ASSISTANT",
+                            content,
+                            "text",
+                            null,
+                            now));
+                } catch (RuntimeException e) {
+                    log.error("[worker] 保存输出消息失败：runId={}，error={}",
+                            active.runId, e.getClass().getSimpleName());
+                    saveFailed = true;
+                }
+            }
+            if (!saveFailed) {
+                try {
+                    completed = runStore.complete(
+                            active.runId, workerId, active.attempt, outputMessageId, null, now);
+                } catch (RuntimeException e) {
+                    log.error("[worker] 落 COMPLETED 终态失败：runId={}，error={}",
+                            active.runId, e.getClass().getSimpleName());
+                    completed = false;
+                }
+                if (!completed) {
+                    convergedCancel = tryConvergeConcurrentCancelLocked(
+                            active, outputMessageId, "用户取消", now);
+                }
+            }
         }
-        boolean completed;
-        try {
-            completed = runStore.complete(
-                    active.runId, workerId, active.attempt, outputMessageId, null, now);
-        } catch (RuntimeException e) {
-            log.error("[worker] 落 COMPLETED 终态失败：runId={}，error={}",
-                    active.runId, e.getClass().getSimpleName());
-            completed = false;
+        if (saveFailed) {
+            finalizeFailure(active, "MESSAGE_SAVE_FAILED", "保存输出消息失败");
+            return;
         }
         if (!completed) {
-            handleTerminalCasFailure(active, outputMessageId, "用户取消");
+            if (convergedCancel != null) {
+                publishConvergedCancel(active, convergedCancel, now);
+            }
             return;
         }
         metrics.runCompleted();
@@ -575,19 +594,31 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
         String message = rawMessage == null || rawMessage.isBlank() ? "任务执行失败" : rawMessage;
         String content = active.outputSnapshot();
         long now = clock.millis();
-        String outputMessageId = savePartialMessageQuietly(active, content, now);
-        boolean failed;
-        try {
-            failed = runStore.fail(
-                    active.runId, workerId, active.attempt,
-                    code, message, outputMessageId, null, now);
-        } catch (RuntimeException e) {
-            log.error("[worker] 落 FAILED 终态失败：runId={}，error={}",
-                    active.runId, e.getClass().getSimpleName());
-            failed = false;
+        boolean failed = false;
+        RunEvent convergedCancel = null;
+        synchronized (active.finalizeLock) {
+            if (active.abandoned) {
+                return;
+            }
+            String outputMessageId = savePartialMessageQuietly(active, content, now);
+            try {
+                failed = runStore.fail(
+                        active.runId, workerId, active.attempt,
+                        code, message, outputMessageId, null, now);
+            } catch (RuntimeException e) {
+                log.error("[worker] 落 FAILED 终态失败：runId={}，error={}",
+                        active.runId, e.getClass().getSimpleName());
+                failed = false;
+            }
+            if (!failed) {
+                convergedCancel = tryConvergeConcurrentCancelLocked(
+                        active, outputMessageId, "用户取消", now);
+            }
         }
         if (!failed) {
-            handleTerminalCasFailure(active, outputMessageId, "用户取消");
+            if (convergedCancel != null) {
+                publishConvergedCancel(active, convergedCancel, now);
+            }
             return;
         }
         metrics.runFailed();
@@ -602,15 +633,20 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
         String safeReason = reason == null || reason.isBlank() ? "用户取消" : reason;
         String content = active.outputSnapshot();
         long now = clock.millis();
-        String outputMessageId = savePartialMessageQuietly(active, content, now);
-        boolean cancelled;
-        try {
-            cancelled = runStore.cancelRunning(
-                    active.runId, workerId, active.attempt, outputMessageId, null, now);
-        } catch (RuntimeException e) {
-            log.error("[worker] 落 CANCELLED 终态失败：runId={}，error={}",
-                    active.runId, e.getClass().getSimpleName());
-            cancelled = false;
+        boolean cancelled = false;
+        synchronized (active.finalizeLock) {
+            if (active.abandoned) {
+                return;
+            }
+            String outputMessageId = savePartialMessageQuietly(active, content, now);
+            try {
+                cancelled = runStore.cancelRunning(
+                        active.runId, workerId, active.attempt, outputMessageId, null, now);
+            } catch (RuntimeException e) {
+                log.error("[worker] 落 CANCELLED 终态失败：runId={}，error={}",
+                        active.runId, e.getClass().getSimpleName());
+                cancelled = false;
+            }
         }
         if (!cancelled) {
             log.info("[worker] 取消终态 CAS 未命中（已被其他流程收敛）：runId={}，attempt={}",
@@ -627,15 +663,17 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
     /**
      * 终态 CAS 未命中时重新判断：若因并发取消请求导致，则按取消收敛并复用已保存的输出消息，
      * 避免同一 run 保存重复助手消息；其余情况视为被新 Worker/Reaper 接管，放弃写终态与事件。
+     *
+     * <p>调用方必须持有 {@link ActiveExecution#finalizeLock}，且发布事件在锁外执行。
      */
-    private void handleTerminalCasFailure(
-            ActiveExecution active, String outputMessageId, String cancelReason) {
+    private RunEvent tryConvergeConcurrentCancelLocked(
+            ActiveExecution active, String outputMessageId, String cancelReason, long now) {
         AgentRunRecord latest;
         try {
             latest = runStore.findById(active.runId).orElse(null);
         } catch (RuntimeException e) {
             log.warn("[worker] 终态 CAS 失败后查询 run 失败：runId={}", active.runId);
-            return;
+            return null;
         }
         if (latest == null
                 || latest.status() != RunStatus.RUNNING
@@ -644,9 +682,8 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
                 || !latest.cancelRequested()) {
             log.info("[worker] 终态 CAS 未命中且已失去租约/无需取消收敛：runId={}，attempt={}",
                     active.runId, active.attempt);
-            return;
+            return null;
         }
-        long now = clock.millis();
         boolean cancelled;
         try {
             cancelled = runStore.cancelRunning(
@@ -654,14 +691,16 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
         } catch (RuntimeException e) {
             log.error("[worker] 并发取消收敛失败：runId={}，error={}",
                     active.runId, e.getClass().getSimpleName());
-            return;
+            return null;
         }
-        if (cancelled) {
-            metrics.runCancelled();
-            recordExecutionDuration(active, now, "CANCELLED");
-            publishTerminal(RunEvent.cancelled(active.runId, cancelReason));
-            log.info("[worker] 并发取消已收敛：runId={}，attempt={}", active.runId, active.attempt);
-        }
+        return cancelled ? RunEvent.cancelled(active.runId, cancelReason) : null;
+    }
+
+    private void publishConvergedCancel(ActiveExecution active, RunEvent event, long now) {
+        metrics.runCancelled();
+        recordExecutionDuration(active, now, "CANCELLED");
+        publishTerminal(event);
+        log.info("[worker] 并发取消已收敛：runId={}，attempt={}", active.runId, active.attempt);
     }
 
     private String savePartialMessageQuietly(ActiveExecution active, String content, long now) {
@@ -814,16 +853,19 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
     public void abortInFlightForShutdown() {
         long now = clock.millis();
         for (ActiveExecution active : activeExecutions.values()) {
-            active.abandoned = true;
-            signalCancel(active, false);
             boolean released;
-            try {
-                released = runStore.releaseLease(active.runId, workerId, active.attempt, now);
-            } catch (RuntimeException e) {
-                log.error("[worker] 下线释放租约失败：runId={}，error={}",
-                        active.runId, e.getClass().getSimpleName());
-                released = false;
+            synchronized (active.finalizeLock) {
+                active.abandoned = true;
+                try {
+                    released = runStore.releaseLease(
+                            active.runId, workerId, active.attempt, now);
+                } catch (RuntimeException e) {
+                    log.error("[worker] 下线释放租约失败：runId={}，error={}",
+                            active.runId, e.getClass().getSimpleName());
+                    released = false;
+                }
             }
+            signalCancel(active, false);
             active.done.countDown();
             log.warn("[worker] 下线宽限期已到，中止未完成 run 并释放租约：runId={}，attempt={}，released={}",
                     active.runId, active.attempt, released);
@@ -884,6 +926,7 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
         private final int attempt;
         private final long startedAtMillis;
         private final Object outputLock = new Object();
+        private final Object finalizeLock = new Object();
         private final StringBuilder output = new StringBuilder();
         private final CountDownLatch done = new CountDownLatch(1);
         private volatile Disposable runtimeSubscription;

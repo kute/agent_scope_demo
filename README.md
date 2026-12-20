@@ -12,9 +12,14 @@ Agent 装配以 AgentScope 2.0.5 官方文档的 Builder API 为主，Spring 负
 
 要求：**JDK 17+**（AgentScope Java 2.0.5 最低要求）。
 
-### 0. 数据库初始化（首次启动前必须执行）
+### 0. 外部依赖与数据库初始化（首次启动前必须执行）
 
+本地启动顺序固定为：**初始化 / 确认 SQLite 数据库 → 启动 Kafka 并等待健康检查通过 → 启动应用**。
 应用启动时**不会自动建表**，只校验表是否存在；表不存在会快速失败并提示执行初始化脚本。
+Kafka 是命令队列与事件日志的默认实现（`demo.run.queue=kafka`、`demo.run.event-log=kafka`），未启动 Kafka 时应用仍可启动，但创建 run 会返回 `503 RUNTIME_UNAVAILABLE`。
+
+#### 0.1 数据库初始化与备份
+
 建表语句单独维护在 `starter/src/main/resources/db/` 下，按数据库类型选择对应文件（脚本可重复执行）：
 
 ```bash
@@ -31,7 +36,42 @@ sqlite3 .agentscope/agentscope.db < starter/src/main/resources/db/schema-sqlite.
 | `db/schema-sqlite.sql` | SQLite（默认） |
 | `db/schema-mysql.sql` | MySQL / MariaDB |
 
-初始化脚本会创建 `agentscope_sessions`、`agentscope_permission_state`、`agentscope_model_config` 三张表。
+初始化脚本会创建 `agentscope_sessions`、`agentscope_permission_state`、`agentscope_model_config`、`agent_run`、`conversation_message` 五张表。
+
+SQLite 默认文件为 `.agentscope/agentscope.db`（已忽略，不提交）。备份建议使用 SQLite 在线备份命令，避免直接复制正在写入的文件：
+
+```bash
+mkdir -p .agentscope/backups
+sqlite3 .agentscope/agentscope.db ".backup '.agentscope/backups/agentscope-$(date +%Y%m%d-%H%M%S).db'"
+
+# 恢复：停止应用与 Kafka 消费后，用备份文件替换数据库并重启
+# cp .agentscope/backups/agentscope-YYYYMMDD-HHMMSS.db .agentscope/agentscope.db
+```
+
+> 多实例共享数据库时 SQLite 本地文件仅适合单机验证；跨主机多实例请按第 9 节切换 MySQL / PostgreSQL 等共享数据库。
+
+#### 0.2 Docker Compose 启动 Kafka（仅本地开发）
+
+仓库根目录提供 `docker-compose.yml`，通过 Docker Compose 仅启动单节点 Kafka（KRaft 模式，无 ZooKeeper），带健康检查与命名卷持久化；数据库仍为本地 SQLite，不随 Compose 启动。
+
+```bash
+# 首次准备本地环境文件（.env 已忽略，不提交）
+cp .env.example .env
+
+# 方式一：脚本按顺序执行 docker compose up -d --wait 等待 Kafka 健康，再以 docker profile 启动应用
+./scripts/dev-up.sh
+
+# 方式二：手动分步执行
+docker compose up -d --wait
+mvn -q -pl starter spring-boot:run -Dspring-boot.run.profiles=docker
+
+# 停止 Kafka（保留数据卷）；需要清理本地 Kafka 数据时追加 -v
+docker compose down
+```
+
+- `.env` 只放本地非敏感默认值（端口、容器名、Topic 配置等）；Kafka SASL/SSL 等凭据只通过环境变量或未提交的 `.env` / 密钥管理注入，禁止写入仓库。
+- `application-docker.yml` 只覆盖 `spring.kafka.bootstrap-servers`（默认 `localhost:9092`）与 `demo.run.role=all`，不切换 SQLite 数据源。
+- Compose 仅用于本地开发与验证，单 broker / 副本数 1 不可直接用于生产；生产 Kafka 部署要求见下文「Kafka 生产部署注意事项」。
 
 ### 1. 配置模型
 
@@ -120,8 +160,9 @@ curl -X DELETE http://localhost:8080/api/model/config
 ```
 
 - API Key 留空且不传 `clearApiKey` 时保留已有密文；传 `"clearApiKey": true` 时清除密文并改为继承 `demo.model.api-key`。
-- 参数非法返回 `400`，服务端状态异常（如未配置加密密钥、持久化失败）返回 `500`，错误体格式为 `{"error":"..."}`。
-- 该接口默认未接入鉴权，仅用于内部管理 / 本地测试；生产环境需在网关或安全层增加认证授权。
+- 参数非法返回 `400`，服务端状态异常（如未配置加密密钥、持久化失败）返回 `500`，错误体统一为
+  `{"code":"...","message":"...","traceId":"..."}`。
+- 该接口默认（鉴权关闭时）未受保护，仅用于内部管理 / 本地测试；生产环境需开启鉴权并在网关或安全层增加认证授权。
 
 ```java
 // 示例：管理端 / CLI 注入 ModelConfigService 后保存配置并热刷新
@@ -178,6 +219,195 @@ mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.agent.sand
 `starter/src/main/resources/application.yml` 与 `AgentProperties`。默认激活 `local` profile，
 可通过 `--spring.profiles.active=xxx` 或环境变量 `SPRING_PROFILES_ACTIVE` 切换；本地敏感配置放在
 `starter/src/main/resources/application-local.yml`（已忽略，不提交）。
+
+### 3. 异步 Run API 与 SSE
+
+WebFlux 提供长任务 Run API：`POST` 创建 run 后立即返回 `runId + streamUrl`，Worker 通过 Kafka 命令队列消费、
+使用数据库租约/CAS 驱动 `AgentRuntime` 执行；SSE 从 Kafka 事件日志按 `{partition}:{offset}` 重放并 tail，
+最终消息与 run 状态落 SQLite。默认 `demo.run.role=all`（API + Worker），多实例部署时可按 `api` / `worker` 拆分。
+
+#### 3.1 REST 接口
+
+| 方法 | 路径 | 说明 | 成功状态 |
+| - | - | - | - |
+| `POST` | `/api/chat/runs` | 创建 run（幂等键重放返回已有 run） | 新建 `202`；幂等命中 `200` |
+| `GET` | `/api/chat/runs/{runId}` | 查询 run 状态、错误码/安全文案、用量与输出消息引用 | `200` |
+| `GET` | `/api/chat/runs/{runId}/stream` | SSE 订阅 / 断线续流 | `200 text/event-stream` |
+| `POST` | `/api/chat/runs/{runId}/cancel` | 显式取消 run（幂等） | 排队中直接取消 / 已终态 `200`；执行中受理 `202` |
+| `GET` | `/api/chat/sessions/{sessionId}/messages` | 历史消息游标分页（`before={createdAt}:{messageId}`、`limit=1..100`，默认 20） | `200` |
+
+创建 run 请求与响应示例：
+
+```bash
+curl -X POST http://localhost:8080/api/chat/runs \
+  -H 'Content-Type: application/json' \
+  -H 'X-API-Key: <api-key>' \
+  -d '{"sessionId":"s-1","input":"请帮我总结这份文档","idempotencyKey":"idem-001"}'
+```
+
+```json
+{
+  "runId": "9ecce715-2415-48dc-aab3-daad5fab22a6",
+  "sessionId": "s-1",
+  "status": "QUEUED",
+  "streamUrl": "/api/chat/runs/9ecce715-2415-48dc-aab3-daad5fab22a6/stream",
+  "createdAt": 1700000000000
+}
+```
+
+约定与错误码：
+
+- 幂等键按 `(userId, idempotencyKey)` 唯一；同键同 `sessionId/input` 返回原 run（`200`），不同请求返回 `409 IDEMPOTENCY_CONFLICT`。
+- 同一会话仅允许一个活跃 run（`QUEUED/RUNNING`），冲突返回 `409 RUN_ALREADY_ACTIVE` 并在 `details.activeRunId` 返回活跃 run；
+  单用户活跃数上限返回 `429 ACTIVE_RUN_LIMIT_EXCEEDED`，创建频率超限返回 `429 RATE_LIMITED`。
+- 输入为空、超长（`demo.run.max-input-chars`）或参数格式错误返回 `400 INVALID_ARGUMENT`；非本人或不存在统一返回 `404 RUN_NOT_FOUND`，不泄露资源是否存在。
+- 取消语义：`QUEUED` 直接 CAS 到 `CANCELLED` 并写终态事件；`RUNNING` 写入 `cancel_requested=1`，Worker ≤1s 内检出并取消执行、保存已产生的非空部分输出、落 `CANCELLED`；已终态重复取消幂等。
+- 数据库事务提交后同步投递 Kafka 命令；投递失败会将 run 收敛为 `FAILED / ENQUEUE_FAILED` 并返回 `503 RUNTIME_UNAVAILABLE`，不留下悬挂 `QUEUED`。
+- 统一错误响应为 JSON：`{"code":"...","message":"...","traceId":"...","details":{...}}`（`details` 可选）；查询接口不返回用户输入、模型输出正文或密文。
+
+历史消息分页响应：`{"items":[{"messageId":"...","runId":"...","role":"USER|ASSISTANT","content":"解密后的正文","contentType":"text","metadataJson":null,"createdAt":1700000000000}],"nextBefore":"1700000000000:msg-id"}`，按创建时间倒序，`nextBefore=null` 表示没有更早消息。
+
+#### 3.2 SSE 事件契约
+
+```text
+id:0:1
+event:content
+data:{"type":"CONTENT","runId":"...","delta":"模型输出增量"}
+
+id:0:2
+event:run_completed
+data:{"type":"RUN_COMPLETED","runId":"...","status":"COMPLETED","outputMessageId":"..."}
+
+: heartbeat
+```
+
+- `id` 直接使用事件记录的 `{partition}:{offset}`（partition 由 `runId` 哈希确定，不维护额外 `seq`）；`event` 取事件类型线名：`run_started`、`thinking`、`content`、`tool_start`、`tool_end`、`run_completed`、`run_failed`、`run_cancelled`；`data` 为 `RunEvent` JSON。
+- 连续 `content`/`thinking` 增量由发布器按 `demo.run.event-coalesce-window` 与 `demo.run.event-coalesce-max-chars` 聚合后再写入事件日志，其他类型事件立即写入。
+- 续流优先读取 `Last-Event-ID` 请求头，兼容 `?lastEventId=` 查询参数（原生 `EventSource` 无法自定义请求头）；游标格式非法、分区不一致或超出水位返回 `400 INVALID_EVENT_CURSOR`；游标早于分区最早可用 offset（已超过保留窗口）返回 `410 EVENT_CURSOR_EXPIRED`，即使 run 已终态也同样返回 `410`，客户端应改查 `GET /api/chat/runs/{runId}` 或历史消息，不静默漏事件。
+- 无游标且 run 仍活跃：从分区最早可用 offset 开始按 `runId` 过滤读取并 tail；无游标且 run 已终态：直接按当前水位补发一条合成终态事件，不回放历史增量。
+- 心跳为 SSE 注释行 `: heartbeat`（无 `id`、不写入事件日志、不更新客户端 `Last-Event-ID`），间隔 `demo.run.sse-heartbeat`（默认 15s，配置 `0` 关闭）。
+- 空闲时按 `demo.run.sse-idle-db-check`（默认 5s）核对数据库 run 状态；若数据库已终态但事件流未收到终态事件（覆盖 DB 提交后、事件写入前崩溃的窗口），补发一条合成终态事件后结束流。
+- 流开始前错误（`400/401/404/410/503`）走普通 HTTP JSON；流开始后读取异常转 `run_failed` 事件并结束，不暴露底层堆栈。客户端断开只取消事件订阅，**不改变 run 状态**；停止生成必须调用独立 cancel 接口。
+
+```bash
+# 断线续流示例：请求头 Last-Event-ID 优先于 lastEventId 查询参数
+curl -N http://localhost:8080/api/chat/runs/<runId>/stream \
+  -H 'Accept: text/event-stream' \
+  -H 'Last-Event-ID: 0:12' \
+  -H 'X-API-Key: <api-key>'
+```
+
+#### 3.3 EventSource 与 fetch streaming 的鉴权差异
+
+启用鉴权后（`demo.auth.enabled=true`），`/api/chat/**` 属于受保护路径，支持 `Authorization: Bearer <key>` 或 `X-API-Key: <key>`。原生 `EventSource` **无法自定义请求头**，因此存在两种接入方式：
+
+1. **推荐：`fetch` + `ReadableStream`（或 `@microsoft/fetch-event-source`）**，可同时携带鉴权头与 `Last-Event-ID`，也不会把密钥放进 URL：
+
+```javascript
+let lastEventId = null;
+async function openStream(runId) {
+  const headers = { Accept: 'text/event-stream', 'X-API-Key': '<api-key>' };
+  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+  const resp = await fetch(`/api/chat/runs/${runId}/stream`, { headers });
+  if (!resp.ok) {
+    // 流开始前错误为普通 HTTP JSON（401/404/410 等），按 resp.json() 处理
+    throw new Error(`HTTP ${resp.status}`);
+  }
+  const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let index;
+    while ((index = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      let event = 'message';
+      let data = [];
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('id:')) lastEventId = line.slice(3).trim();
+        else if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).trim());
+        // 以 ':' 开头的心跳注释行直接忽略
+      }
+      if (data.length) handleEvent(event, JSON.parse(data.join('\n')));
+    }
+  }
+}
+openStream(runId).catch(() => setTimeout(() => openStream(runId), 1000));
+```
+
+2. **原生 `EventSource`** 仅适合由网关/会话 Cookie 完成认证的场景；可在 URL 上使用 `?lastEventId=0:12` 续流。
+   **不要**把长期 API Key 拼进查询参数（会进入代理/访问日志与浏览器历史），也不要用 `EventSource` 直接依赖自定义 `Authorization` 头。
+
+#### 3.4 反向代理与网关注意事项
+
+SSE 需要保持长连接并逐帧下发，部署时需关闭响应缓冲与压缩，并保证读超时长于心跳周期：
+
+- 响应已带 `Cache-Control: no-cache` 与 `X-Accel-Buffering: no`；Nginx 仍建议显式配置：`proxy_http_version 1.1; proxy_buffering off; proxy_cache off; gzip off; proxy_read_timeout 3600s;`（`proxy_read_timeout` 需大于 `demo.run.sse-heartbeat`，如启用空闲 DB 兜底也应大于其周期）。
+- 云网关/CDN/负载均衡关闭对 `text/event-stream` 的响应缓冲、压缩和缓存；不要把 `Content-Encoding: gzip` 应用于 SSE。
+- 代理或网关注销连接/超时前，客户端可用 `Last-Event-ID` 自动续流；流完整结束后客户端仍应保存 `lastEventId`，但 run 已终态后事件可能过期，过期时返回 `410` 应改查状态/历史消息。
+- 若代理限制单连接最长时长，应确保超过 `demo.run.run-timeout` 或配合心跳空闲回收与断线续流。
+
+#### 3.5 配置项总表
+
+除 `spring.kafka.*` 外，异步 run 相关配置均在 `RunProperties`（前缀 `demo.run`）与 `RetentionProperties`（前缀 `demo.retention`）中声明，默认值也写在 `application.yml`：
+
+| 配置项 | 默认值 | 说明 |
+| - | - | - |
+| `demo.run.role` | `all` | 运行角色：`all` / `api` / `worker` |
+| `demo.run.queue` | `kafka` | 命令队列实现：`kafka` / `memory`（`memory` 仅本地/测试） |
+| `demo.run.event-log` | `kafka` | 事件日志实现：`kafka` / `memory`（`memory` 仅本地/测试） |
+| `demo.run.default-user-id` | `local-user` | 鉴权关闭时的默认用户 |
+| `demo.run.max-active-per-user` | `2` | 单用户活跃 run 上限 |
+| `demo.run.create-rate-limit-per-minute` | `30` | 单用户每分钟创建 run 上限 |
+| `demo.run.max-input-chars` | `8000` | 单次输入字符上限 |
+| `demo.run.max-attempts` | `3` | run 最大尝试次数（含首次） |
+| `demo.run.run-timeout` | `30m` | 单 run 最大执行时长，超时落 `FAILED / RUN_TIMEOUT` |
+| `demo.run.lease-duration` | `60s` | Worker 租约时长 |
+| `demo.run.lease-renew-interval` | `15s` | 租约续租间隔 |
+| `demo.run.reaper-interval` | `15s` | Reaper 对账扫描周期 |
+| `demo.run.queued-stale-threshold` | `30s` | `QUEUED` 滞留重发命令阈值 |
+| `demo.run.shutdown-grace` | `20s` | Worker 优雅下线等待窗口；超时释放租约回 `QUEUED` 且不写终态 |
+| `demo.run.sse-heartbeat` | `15s` | SSE 心跳间隔；`0` 关闭 |
+| `demo.run.sse-idle-db-check` | `5s` | SSE 空闲数据库终态兜底检查间隔；`0` 关闭 |
+| `demo.run.event-coalesce-window` | `80ms` | `content`/`thinking` 聚合时间窗口 |
+| `demo.run.event-coalesce-max-chars` | `512` | 增量聚合字符阈值，达到即写入 |
+| `demo.run.memory-queue-capacity` | `1000` | 内存队列容量（`queue=memory`） |
+| `demo.run.memory-event-max-events` | `10000` | 内存事件日志最大事件数（`event-log=memory`） |
+| `demo.run.memory-event-retention` | `2h` | 内存事件日志保留窗口（`event-log=memory`） |
+| `demo.run.kafka.commands-topic` | `agent.runs.commands` | 任务命令 Topic |
+| `demo.run.kafka.events-topic` | `agent.runs.events` | 事件日志 Topic |
+| `demo.run.kafka.dlt-topic` | `agent.runs.commands.dlt` | 非法命令死信 Topic |
+| `demo.run.kafka.consumer-group-id` | `agent-run-worker` | 命令消费组 |
+| `demo.run.kafka.topic-partitions` | `6` | 新建 Topic 分区数 |
+| `demo.run.kafka.topic-replicas` | `1` | 新建 Topic 副本数（本地 1；生产必须 ≥3） |
+| `demo.run.kafka.commands-retention` | `7d` | 命令 Topic 保留时间 |
+| `demo.run.kafka.events-retention` | `2h` | 事件 Topic 保留时间，需覆盖断线续流窗口 |
+| `demo.run.kafka.dlt-retention` | `14d` | 死信 Topic 保留时间 |
+| `demo.run.kafka.produce-timeout` | `10s` | 生产等待元数据/确认超时 |
+| `demo.run.kafka.consumer-concurrency` | `2` | 单 Worker 消费并发数 |
+| `demo.run.kafka.max-poll-records` | `1` | 单次拉取命令数 |
+| `demo.run.kafka.auto-create-topics` | `true` | 是否由应用创建 Topic（生产建议关闭，由运维预创建） |
+| `demo.run.kafka.topic-cleanup-policy-compact-delete` | `false` | 是否使用 `compact,delete` 清理策略 |
+| `demo.retention.enabled` | `false` | 会话数据保留清理开关 |
+| `demo.retention.cron` | `0 30 3 * * *` | 清理调度 cron |
+| `demo.retention.message-days` | `90` | 消息保留天数 |
+| `demo.retention.run-days` | `30` | 终态 run 保留天数 |
+| `demo.retention.batch-size` | `500` | 单批删除条数 |
+
+`spring.kafka.producer.*` 默认 `acks=all`、`retries=5`、`enable.idempotence=true`、`compression.type=lz4`；
+`spring.kafka.consumer.enable-auto-commit=false`、`auto-offset-reset=earliest`，Kafka 队列消费端使用独立消费者并手动提交 offset。
+`demo.retention.enabled=true` 后清理任务仅删除早于保留期的消息与终态 run，绝不删除 `QUEUED` / `RUNNING`；`db/schema-mysql.sql` 同步维护。
+
+#### 3.6 Kafka 生产部署注意事项
+
+- 本地 Docker Compose 仅为单节点 KRaft（副本数 1），仅用于开发/验证；生产要求 Kafka 集群 ≥ 3 broker、Topic 副本数 ≥ 3、`min.insync.replicas=2`、`unclean.leader.election.enable=false`，保持生产端 `acks=all` 与幂等生产者开启。
+- 生产环境关闭 broker 自动建 Topic（`auto.create.topics.enable=false`）并设置 `demo.run.kafka.auto-create-topics=false`，由运维按分区数、副本数、保留时间与清理策略预创建命令/事件/死信 Topic。
+- Topic 语义：命令 Topic key=`sessionId`（持久任务投递，重复命令由 DB CAS 幂等去重，非法/无法反序列化命令进入 DLT）；事件 Topic key=`runId`（按 `{partition}:{offset}` 重放续流）；事件保留时间应覆盖典型 run 时长与客户端断线重连窗口，事件过期后 SSE 返回 `410`，结果从数据库查询。
+- 消费 lag、生产失败、重试次数、DLT 数量与 SSE 活跃连接数应接入监控；Kafka SASL/SSL 认证、ACL 与密钥只从环境变量/密钥管理注入，禁止提交到仓库或写入 `.env.example`。
+- 多实例：`api` 角色负责 HTTP/SSE 与入队，`worker` 角色负责消费命令、租约执行与 Reaper；共享 Kafka 与共享数据库（跨主机多实例应切换 MySQL/PostgreSQL，SQLite 本地文件仅适合单机验证）。租约由数据库 CAS + `attempt` fencing 保证，Reaper 按数据库事实源回收过期租约并重发滞留 `QUEUED` 命令。
 
 ## 目录结构
 
@@ -240,12 +470,42 @@ starter/src/main/java/org/example
     └── runner/AgentDemoRunner.java               # ApplicationRunner：概览 / 引导演示 / 交互对话 / HITL 确认
 ```
 
+异步 Run / SSE / Kafka / 可观测性相关新增结构（位于 `scaffold` 层）：
+
+```text
+scaffold/
+├── auth/                         # AuthConfiguration、AuthWebFilter、ApiKeyIdentityProvider、RequestIdentity
+├── chat/
+│   ├── config/RunConfiguration.java          # Run 业务服务、Worker、Reaper、发布器、SSE 服务装配（按 role 条件）
+│   ├── event/                                # RunEvent/RunEventType/EventCoordinate、事件日志接口、聚合发布器
+│   ├── memory/                               # InMemoryRunQueue、InMemoryRunEventLog（仅本地/测试）
+│   ├── queue/                                # RunQueue、RunCommand、处理器与不可用异常
+│   ├── run/                                  # ChatRunService、RunStatus、RunStateMachine
+│   ├── session/                              # SessionRetentionService、RetentionConfiguration
+│   ├── sse/RunSseService.java                # SSE 游标校验、重放 + tail、心跳、终态兜底
+│   └── worker/                               # RunWorker、RunLeaseManager、RunReaper、WorkerLifecycle
+├── kafka/                        # KafkaConfiguration、KafkaRunQueue、KafkaRunEventLog、Topic/分区/初始化
+├── controller/
+│   ├── advice/GlobalExceptionHandler.java    # 统一错误体 {code, message, traceId}
+│   ├── chat/ChatRunController.java           # Run API / SSE / 取消 / 历史消息
+│   └── chat/dto/                             # HTTP 请求/响应 DTO
+├── observability/                # TraceFilter、RunMetrics、Micrometer/OTel 装配
+├── persistence/
+│   ├── config/                   # 数据源与启动校验（缺表快速失败）
+│   ├── message/                  # ConversationMessage、JdbcConversationMessageStore、MessageSql
+│   └── run/                      # AgentRunRecord、JdbcAgentRunStore、AgentRunSql
+├── runtime/                      # 契约 AgentRuntime/AgentRuntimeEvent、AgentEventMapper、DefaultAgentRuntime、AgentFactory
+└── properties/                   # Agent/Run/Retention/Auth/Observability/Resilience/Compaction 等配置绑定
+```
+
 资源目录：
 
-- `starter/src/main/resources/application.yml`：全部外部化配置
+- `starter/src/main/resources/application.yml`：全部外部化配置（含 `demo.run.*` / `demo.retention.*` 默认值）
+- `starter/src/main/resources/application-docker.yml`：docker profile 示例（仅覆盖 Kafka 地址与运行角色）
 - `starter/src/main/resources/db/`：数据库初始化脚本（`schema-*.sql`）
 - `starter/src/main/resources/workspace-template/`：工作区模板（AGENTS.md、MEMORY.md、knowledge/、skills/、subagents/、tools.json）
 - `starter/src/main/resources/skills/`：classpath 技能仓库示例
+- 仓库根 `docker-compose.yml`（仅 Kafka KRaft）、`.env.example`、`scripts/dev-up.sh`：本地依赖编排与启动脚本
 
 ## 组件与代码映射
 
@@ -291,15 +551,17 @@ starter/src/main/java/org/example
 
 ### 初始化与表结构
 
-**建表语句不在 Java 代码中拼接**，统一维护在 `starter/src/main/resources/db/schema-*.sql`，由部署方在首次启动前执行（见上文「0. 数据库初始化」）。应用只负责校验表是否存在，缺失时快速失败。
+**建表语句不在 Java 代码中拼接**，统一维护在 `starter/src/main/resources/db/schema-*.sql`，由部署方在首次启动前执行（见上文「0.1 数据库初始化与备份」）。应用只负责校验表是否存在，缺失时快速失败。
 
 | 表 | 维护方 | 内容 |
 | - | - | - |
 | `agentscope_sessions` | 官方 `JdbcAgentStateStore`（`agentscope-extensions-jdbc`） | AgentState 等状态 JSON，按 `(session_id, state_key, item_index)` 存储，带 `version` 列支持 CAS 乐观并发 |
 | `agentscope_permission_state` | `JdbcPermissionStateStore` | 按 `(user_id, session_id)` 主键保存权限模式 `mode` 与完整 `PermissionContextState` JSON（规则 + 工作目录），`updated_at` 为更新时间戳（epoch 毫秒） |
 | `agentscope_model_config` | `JdbcModelConfigStore` | 单条默认模型配置（固定 `id=1`）；空字段继承 `demo.model.*`，`api_key_encrypted` 仅存 `ENC1:` 前缀 AES-256-GCM 密文，`updated_at` 为更新时间戳（epoch 毫秒） |
+| `agent_run` | `JdbcAgentRunStore` | 长任务 run 状态（`QUEUED/RUNNING/COMPLETED/FAILED/CANCELLED`）、租约 `lease_owner/lease_until`、`attempt` fencing、`cancel_requested`、幂等键与用量摘要；`(user_id, idempotency_key)` 与 `(session_id, active_key)` 唯一约束兜底幂等与单会话单活跃 |
+| `conversation_message` | `JdbcConversationMessageStore` | 会话输入/助手消息，`content_encrypted` 仅存 `ENC1:` 密文；按 `(session_id, created_at)` 索引支持游标分页，供保留清理与历史消息接口使用 |
 
-`agentscope_sessions` 的表结构必须与所用版本的 `agentscope-extensions-jdbc` 方言保持一致（SQL 文件头部有说明），升级扩展版本时需同步核对。
+`agentscope_sessions` 的表结构必须与所用版本的 `agentscope-extensions-jdbc` 方言保持一致（SQL 文件头部有说明），升级扩展版本时需同步核对。SQLite 默认文件位于 `.agentscope/agentscope.db`，备份与恢复方式见「0.1 数据库初始化与备份」。
 
 ### 配置
 
@@ -318,7 +580,7 @@ spring:
 ### SQL 管理约定
 
 - **DDL**：只存在于 `resources/db/schema-*.sql`，Java 代码不出现 `CREATE / ALTER / DROP` 等建表语句。
-- **DML**：集中定义在 `PermissionSql` / `ModelConfigSql` 常量中（完整 SQL，不使用方法内字符串拼接），统一使用 `?` 占位符并由 `PreparedStatement` 绑定参数。
+- **DML**：集中定义在 `PermissionSql` / `ModelConfigSql` / `AgentRunSql` / `MessageSql` 常量中（完整 SQL，不使用方法内字符串拼接），统一使用 `?` 占位符并由 `PreparedStatement` 绑定参数。
 - **官方存储**：`agentscope_sessions` 的 DML 由 `agentscope-extensions-jdbc` 的方言实现管理（内部同样全部使用预编译参数），本项目不重复实现。
 - **跨库写入**：权限表与模型配置表写入采用“事务内先 `UPDATE`，未命中再 `INSERT`”的通用写法，不依赖各数据库私有的 upsert 语法。
 
@@ -373,6 +635,23 @@ mvn -pl starter test
 - `ModelConfigurationTest`：Spring 装配启动加载数据库配置、离线启动、缺表快速失败。
 - `ModelProviderTest`：策略选择、自定义策略注册、厂商特有校验、相同配置节点内缓存复用与不同 Provider 实例隔离。
 - `ModelConfigControllerTest`：HTTP 接口查询 / 更新 / 刷新 / 删除、脱敏响应、非法参数 400、离线状态响应。
+- 异步 run / SSE 测试（默认全部使用内存队列与内存事件日志，不依赖外部 Kafka 或网络）：
+  - `RunStateMachineTest`、`JdbcAgentRunStoreTest`、`JdbcConversationMessageStoreTest`：run 状态机、CAS/租约/幂等唯一约束、消息加解密与游标分页；
+  - `ChatRunServiceTest`：创建/幂等重放/幂等冲突/单会话活跃 409/活跃上限 429/频率限流 429、入队失败收敛、取消幂等、历史分页与归属校验；
+  - `RunWorkerTest`、`RunWorkerCancelTest`、`RunLeaseManagerTest`、`RunReaperTest`：事件映射、终态顺序、超时、取消、部分输出保存、租约续租/fencing、Reaper 回收过期租约与重发滞留命令；
+  - `RunEventPublisherTest`：增量聚合窗口/字符阈值、事件顺序、终态结束、写入失败重试与跳过；
+  - `RunSseServiceTest`：按 offset 重放 + tail、`Last-Event-ID` 优先级、游标 400/410、心跳无 id、断开不取消 run、终态合成与数据库兜底、流中异常转 `run_failed`；
+  - `ChatRunControllerTest`：WebTestClient 覆盖创建 202/200、查询、取消 202/200、历史分页、鉴权 401/归属 404、SSE 响应头与流前 JSON 错误；
+  - `WorkerLifecycleTest`：启动/停止幂等、宽限期等待、宽限期超时释放租约回 `QUEUED` 不写终态、Reaper/队列启停；
+  - `SessionRetentionServiceTest`、`RunPropertiesTest`：保留清理分批删除与活跃 run 保留、配置默认值/kebab-case 绑定/非法值校验。
+
+Kafka 真实集群集成测试（`RunSseKafkaIT`）默认跳过；启动本地 Compose Kafka 后可显式启用：
+
+```bash
+docker compose up -d --wait
+KAFKA_IT_ENABLED=true KAFKA_BOOTSTRAP_SERVERS=localhost:9092 \
+  mvn -pl starter test -Dtest=RunSseKafkaIT
+```
 
 ## 说明
 

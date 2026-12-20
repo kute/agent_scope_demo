@@ -5,6 +5,7 @@ import java.time.Duration;
 import org.apache.kafka.clients.admin.NewTopic;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.common.config.TopicConfig;
+import org.example.scaffold.observability.RunMetrics;
 import org.example.scaffold.properties.RunProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

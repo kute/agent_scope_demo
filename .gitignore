@@ -45,6 +45,7 @@ build/
 application-local.yml
 application-local.yaml
 application-local.properties
+.env
 
 ### 本地检索工具索引 ###
 .codegraph/

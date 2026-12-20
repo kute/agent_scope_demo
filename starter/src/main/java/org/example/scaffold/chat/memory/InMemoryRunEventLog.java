@@ -114,7 +114,8 @@ public class InMemoryRunEventLog implements RunEventLog {
         synchronized (lock) {
             evictExpired();
             if (events.isEmpty()) {
-                return new EventLogBounds(nextOffset, -1L);
+                // 与 Kafka 语义对齐：空窗口最早可用 offset 为末尾位置，latestOffset 为前一条（相对窗口为空）
+                return new EventLogBounds(nextOffset, nextOffset - 1L);
             }
             return new EventLogBounds(events.peekFirst().record().coordinate().offset(), nextOffset - 1L);
         }

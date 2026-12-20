@@ -8,6 +8,7 @@ import org.example.scaffold.common.web.ApiErrorResponse;
 import org.example.scaffold.observability.TraceFilter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -54,6 +55,7 @@ public class GlobalExceptionHandler {
                     traceId, status.value(), e.getCode(), e.getMessage());
         }
         return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiErrorResponse.of(e.getCode(), e.getMessage(), traceId, e.getDetails()));
     }
 
@@ -142,6 +144,7 @@ public class GlobalExceptionHandler {
         log.warn("[http] 请求状态异常 traceId={} status={} code={} message={}",
                 traceId, statusCode.value(), code, message);
         return ResponseEntity.status(statusCode)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiErrorResponse.of(code, message, traceId));
     }
 
@@ -159,6 +162,7 @@ public class GlobalExceptionHandler {
         log.error("[http] 未处理异常 traceId={} path={}",
                 traceId, exchange.getRequest().getPath().value(), e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiErrorResponse.of(
                         ApiErrorCodes.INTERNAL_ERROR, "服务内部错误，请稍后重试", traceId));
     }
@@ -166,6 +170,7 @@ public class GlobalExceptionHandler {
     /** 构造 400 错误响应。 */
     private static ResponseEntity<ApiErrorResponse> badRequest(String message, String traceId) {
         return ResponseEntity.badRequest()
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiErrorResponse.of(ApiErrorCodes.INVALID_ARGUMENT, message, traceId));
     }
 

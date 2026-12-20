@@ -23,10 +23,10 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>
         </dependency>
-        <!-- HTTP 接口：为模型配置管理提供 REST Controller（内嵌 Tomcat + Spring MVC + Jackson） -->
+        <!-- HTTP 接口：WebFlux + Reactor Netty，支撑模型配置 REST 与后续 SSE 流式响应 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webflux</artifactId>
         </dependency>
         <!-- 配置校验支持（@Validated / @NotBlank 等），用于校验 application.yml 中的 Agent 配置 -->
         <dependency>
@@ -77,10 +77,31 @@
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
         </dependency>
+        <!-- 指标门面：Timer/Counter 指标；无 MeterRegistry 时安全降级 -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+        </dependency>
+        <!-- Kafka 队列与事件日志：Spring Kafka 提供消息生产/消费模板与手动 offset 提交 -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
+        <!-- 响应式 Kafka：SSE 按 offset seek 重放与 tail 订阅，客户端断开时释放 consumer -->
+        <dependency>
+            <groupId>io.projectreactor.kafka</groupId>
+            <artifactId>reactor-kafka</artifactId>
+        </dependency>
         <!-- 测试：JUnit 5 + Spring Boot Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 测试：Reactor StepVerifier，用于校验 WebFlux/SSE 流式语义 -->
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

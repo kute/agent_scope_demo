@@ -55,3 +55,56 @@ CREATE TABLE IF NOT EXISTS agentscope_model_config (
   updated_by        VARCHAR(64)  DEFAULT NULL,
   PRIMARY KEY (id)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 表 4：长任务 run 状态表（MySQL 兼容脚本；本地默认仍使用 SQLite）
+-- 唯一约束 (user_id, idempotency_key) 保证幂等，唯一约束 (session_id, active_key)
+-- 保证单会话单活跃 run（活跃态 active_key='ACTIVE'，终态 NULL，MySQL 唯一索引允许多个 NULL）。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agent_run (
+  run_id              VARCHAR(64)  NOT NULL,
+  session_id          VARCHAR(191) NOT NULL,
+  user_id             VARCHAR(191) NOT NULL,
+  status              VARCHAR(24)  NOT NULL,
+  active_key          VARCHAR(16)  DEFAULT NULL,
+  input_message_id    VARCHAR(64)  DEFAULT NULL,
+  output_message_id   VARCHAR(64)  DEFAULT NULL,
+  error_code          VARCHAR(64)  DEFAULT NULL,
+  error_message       VARCHAR(512) DEFAULT NULL,
+  attempt             INT          NOT NULL DEFAULT 0,
+  max_attempts        INT          NOT NULL DEFAULT 3,
+  lease_owner         VARCHAR(128) DEFAULT NULL,
+  lease_until         BIGINT       DEFAULT NULL,
+  cancel_requested    TINYINT      NOT NULL DEFAULT 0,
+  idempotency_key     VARCHAR(128) NOT NULL,
+  trace_id            VARCHAR(64)  DEFAULT NULL,
+  usage_json          LONGTEXT     DEFAULT NULL,
+  created_at          BIGINT       NOT NULL,
+  started_at          BIGINT       DEFAULT NULL,
+  finished_at         BIGINT       DEFAULT NULL,
+  updated_at          BIGINT       NOT NULL,
+  PRIMARY KEY (run_id),
+  UNIQUE KEY uq_agent_run_user_idempotency (user_id, idempotency_key),
+  UNIQUE KEY uq_agent_run_session_active (session_id, active_key),
+  KEY idx_agent_run_session_status (session_id, status),
+  KEY idx_agent_run_status_lease (status, lease_until)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 表 5：会话消息表（MySQL 兼容脚本）
+-- content_encrypted 只保存 ENC1: 前缀 AES-256-GCM 密文。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS conversation_message (
+  message_id         VARCHAR(64)  NOT NULL,
+  session_id         VARCHAR(191) NOT NULL,
+  run_id             VARCHAR(64)  DEFAULT NULL,
+  user_id            VARCHAR(191) NOT NULL,
+  role               VARCHAR(16)  NOT NULL,
+  content_encrypted  LONGTEXT     NOT NULL,
+  content_type       VARCHAR(32)  NOT NULL DEFAULT 'text',
+  metadata_json      LONGTEXT     DEFAULT NULL,
+  created_at         BIGINT       NOT NULL,
+  PRIMARY KEY (message_id),
+  KEY idx_conversation_message_session_created (session_id, created_at),
+  KEY idx_conversation_message_run (run_id)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

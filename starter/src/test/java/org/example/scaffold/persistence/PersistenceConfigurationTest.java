@@ -21,7 +21,10 @@ import java.util.List;
 import java.util.Set;
 import javax.sql.DataSource;
 
+import org.example.scaffold.common.crypto.SensitiveTextCipher;
 import org.example.scaffold.persistence.config.PersistenceConfiguration;
+import org.example.scaffold.persistence.message.ConversationMessageStore;
+import org.example.scaffold.persistence.run.AgentRunStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.sqlite.SQLiteDataSource;
@@ -35,8 +38,15 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
  */
 class PersistenceConfigurationTest {
 
+    private static final String PASSWORD = "unit-test-master-password-123";
+    private static final String SALT = "0123456789abcdef0123456789abcdef";
+
     @TempDir
     Path tempDir;
+
+    private static SensitiveTextCipher cipher() {
+        return new SensitiveTextCipher(PASSWORD, SALT);
+    }
 
     /** 模拟部署方初始化：执行 db/schema-sqlite.sql（应用本身不建表）。 */
     private void initSchema(Path databaseFile) throws Exception {
@@ -55,6 +65,7 @@ class PersistenceConfigurationTest {
                 .withUserConfiguration(PersistenceConfiguration.class)
                 .withBean(PermissionContextState.class,
                         () -> TestPermissionPolicy.create(PermissionMode.DEFAULT, tempDir))
+                .withBean(SensitiveTextCipher.class, PersistenceConfigurationTest::cipher)
                 .withPropertyValues(
                         "spring.datasource.url=jdbc:sqlite:" + databaseFile.toAbsolutePath(),
                         "spring.datasource.driver-class-name=org.sqlite.JDBC")
@@ -73,6 +84,8 @@ class PersistenceConfigurationTest {
                     PermissionStateStore permissionStateStore =
                             context.getBean(PermissionStateStore.class);
                     assertThat(permissionStateStore).isInstanceOf(JdbcPermissionStateStore.class);
+                    assertThat(context.getBean(AgentRunStore.class)).isNotNull();
+                    assertThat(context.getBean(ConversationMessageStore.class)).isNotNull();
 
                     // 初始化脚本创建的状态表与权限表均已存在
                     Set<String> tables = new HashSet<>();
@@ -85,7 +98,10 @@ class PersistenceConfigurationTest {
                         }
                     }
                     assertThat(tables).contains(
-                            "agentscope_sessions", PermissionSql.TABLE_NAME);
+                            "agentscope_sessions",
+                            PermissionSql.TABLE_NAME,
+                            "agent_run",
+                            "conversation_message");
 
                     // 通过 Spring Bean 写入并读回，验证权限表写入路径（先 UPDATE 未命中再 INSERT）
                     PermissionContextState permission =
@@ -119,6 +135,7 @@ class PersistenceConfigurationTest {
                 .withUserConfiguration(PersistenceConfiguration.class)
                 .withBean(PermissionContextState.class,
                         () -> TestPermissionPolicy.create(PermissionMode.DEFAULT, tempDir))
+                .withBean(SensitiveTextCipher.class, PersistenceConfigurationTest::cipher)
                 .withPropertyValues(
                         "spring.datasource.url=jdbc:sqlite:" + databaseFile.toAbsolutePath(),
                         "spring.datasource.driver-class-name=org.sqlite.JDBC",
@@ -154,6 +171,7 @@ class PersistenceConfigurationTest {
                 .withUserConfiguration(PersistenceConfiguration.class)
                 .withBean(PermissionContextState.class,
                         () -> TestPermissionPolicy.create(PermissionMode.DEFAULT, tempDir))
+                .withBean(SensitiveTextCipher.class, PersistenceConfigurationTest::cipher)
                 .withPropertyValues(
                         "spring.datasource.url=jdbc:sqlite:" + databaseFile.toAbsolutePath(),
                         "spring.datasource.driver-class-name=org.sqlite.JDBC")
@@ -163,5 +181,68 @@ class PersistenceConfigurationTest {
                     assertThat(context.getStartupFailure())
                             .hasStackTraceContaining("schema-*.sql");
                 });
+    }
+
+    @Test
+    void missingRunOrMessageTableShouldFailFastWithTableNameAndHint() throws Exception {
+        // 仅缺失 agent_run：启动校验必须明确报出表名与初始化脚本提示
+        Path missingRunDb = tempDir.resolve("missing-run.db");
+        initSchema(missingRunDb);
+        SQLiteDataSource runDataSource = new SQLiteDataSource();
+        runDataSource.setUrl("jdbc:sqlite:" + missingRunDb.toAbsolutePath());
+        try (Connection connection = runDataSource.getConnection();
+                Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE agent_run");
+        }
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class))
+                .withUserConfiguration(PersistenceConfiguration.class)
+                .withBean(PermissionContextState.class,
+                        () -> TestPermissionPolicy.create(PermissionMode.DEFAULT, tempDir))
+                .withBean(SensitiveTextCipher.class, PersistenceConfigurationTest::cipher)
+                .withPropertyValues(
+                        "spring.datasource.url=jdbc:sqlite:" + missingRunDb.toAbsolutePath(),
+                        "spring.datasource.driver-class-name=org.sqlite.JDBC")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining("agent_run")
+                            .hasStackTraceContaining("schema-*.sql");
+                });
+
+        // 仅缺失 conversation_message：同样快速失败并提示
+        Path missingMessageDb = tempDir.resolve("missing-message.db");
+        initSchema(missingMessageDb);
+        SQLiteDataSource messageDataSource = new SQLiteDataSource();
+        messageDataSource.setUrl("jdbc:sqlite:" + missingMessageDb.toAbsolutePath());
+        try (Connection connection = messageDataSource.getConnection();
+                Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE conversation_message");
+        }
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class))
+                .withUserConfiguration(PersistenceConfiguration.class)
+                .withBean(PermissionContextState.class,
+                        () -> TestPermissionPolicy.create(PermissionMode.DEFAULT, tempDir))
+                .withBean(SensitiveTextCipher.class, PersistenceConfigurationTest::cipher)
+                .withPropertyValues(
+                        "spring.datasource.url=jdbc:sqlite:" + missingMessageDb.toAbsolutePath(),
+                        "spring.datasource.driver-class-name=org.sqlite.JDBC")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining("conversation_message")
+                            .hasStackTraceContaining("schema-*.sql");
+                });
+    }
+
+    @Test
+    void schemaSqliteShouldBeRepeatable() throws Exception {
+        Path databaseFile = tempDir.resolve("repeatable.db");
+        initSchema(databaseFile);
+        SQLiteDataSource dataSource = new SQLiteDataSource();
+        dataSource.setUrl("jdbc:sqlite:" + databaseFile.toAbsolutePath());
+        // 第二次执行同一脚本必须全部幂等成功（DDL 全部使用 IF NOT EXISTS）
+        SqlScriptRunner.execute(dataSource, "db/schema-sqlite.sql");
     }
 }

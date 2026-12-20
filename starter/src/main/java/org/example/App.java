@@ -1,8 +1,12 @@
 package org.example;
 
 import org.example.scaffold.properties.AgentProperties;
+import org.example.scaffold.properties.AuthProperties;
+import org.example.scaffold.properties.CompactionProperties;
 import org.example.scaffold.properties.ModelCryptoProperties;
 import org.example.scaffold.properties.ModelProperties;
+import org.example.scaffold.properties.ObservabilityProperties;
+import org.example.scaffold.properties.ResilienceProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -26,6 +30,10 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 @SpringBootApplication
 @EnableConfigurationProperties({
         AgentProperties.class,
+        CompactionProperties.class,
+        ResilienceProperties.class,
+        ObservabilityProperties.class,
+        AuthProperties.class,
         ModelProperties.class,
         ModelCryptoProperties.class
 })

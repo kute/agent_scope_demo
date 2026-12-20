@@ -92,6 +92,57 @@ demo:
     # 权限模式：DEFAULT / ACCEPT_EDITS / EXPLORE / BYPASS / DONT_ASK
     permission-mode: DEFAULT
 
+    # 上下文压缩治理（CompactionProperties，前缀 demo.agent.compaction）
+    # 默认值与历史硬编码保持一致：消息数达到 30 触发压缩，保留最近 10 条原文，
+    # 压缩前把超长工具参数截断到 2000 字符；trigger-tokens=0 表示仅按消息数触发。
+    compaction:
+      trigger-messages: ${DEMO_AGENT_COMPACTION_TRIGGER_MESSAGES:30}
+      keep-messages: ${DEMO_AGENT_COMPACTION_KEEP_MESSAGES:10}
+      truncate-arg-length: ${DEMO_AGENT_COMPACTION_TRUNCATE_ARG_LENGTH:2000}
+      trigger-tokens: ${DEMO_AGENT_COMPACTION_TRIGGER_TOKENS:0}
+      flush-before-compact: ${DEMO_AGENT_COMPACTION_FLUSH_BEFORE_COMPACT:true}
+      offload-before-compact: ${DEMO_AGENT_COMPACTION_OFFLOAD_BEFORE_COMPACT:true}
+      summary-max-chars: ${DEMO_AGENT_COMPACTION_SUMMARY_MAX_CHARS:4000}
+
+    # 运行时韧性（ResilienceProperties，前缀 demo.agent.resilience）
+    # 模型/工具调用级超时与重试；任务级重试由 Worker/Reaper 负责，二者互不替代。
+    resilience:
+      enabled: ${DEMO_AGENT_RESILIENCE_ENABLED:true}
+      model-timeout: ${DEMO_AGENT_RESILIENCE_MODEL_TIMEOUT:90s}
+      model-max-attempts: ${DEMO_AGENT_RESILIENCE_MODEL_MAX_ATTEMPTS:2}
+      tool-timeout: ${DEMO_AGENT_RESILIENCE_TOOL_TIMEOUT:45s}
+      tool-max-attempts: ${DEMO_AGENT_RESILIENCE_TOOL_MAX_ATTEMPTS:1}
+      pending-tool-recovery: ${DEMO_AGENT_RESILIENCE_PENDING_TOOL_RECOVERY:true}
+      # 剩余 ReAct 迭代次数不大于该阈值时向本次推理输入注入临时提醒；0 表示关闭
+      iteration-budget-warn-remaining: ${DEMO_AGENT_RESILIENCE_ITERATION_BUDGET_WARN_REMAINING:5}
+      iteration-budget-reminder: "提醒：当前任务的剩余执行轮次不多。请优先完成最关键的步骤，必要时先给出阶段性结论，避免无意义的重复调用。"
+
+  # ===== 可观测性（ObservabilityProperties，前缀 demo.observability）=====
+  # TraceId 过滤器：解析/生成 TraceId，写入请求属性、响应头 X-Trace-Id 与 Reactor Context
+  observability:
+    trace:
+      enabled: ${DEMO_OBSERVABILITY_TRACE_ENABLED:true}
+    # OTel 默认关闭；endpoint 与 headers 为敏感/环境相关配置，只通过环境变量或 application-local.yml 注入。
+    # 例如：OTEL_EXPORTER_OTLP_ENDPOINT / DEMO_OBSERVABILITY_OTEL_HEADERS_AUTHORIZATION
+    otel:
+      enabled: ${DEMO_OBSERVABILITY_OTEL_ENABLED:false}
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:}
+      headers: {}
+
+  # ===== 最小鉴权（AuthProperties，前缀 demo.auth）=====
+  # 默认关闭以保持本地开发体验；生产必须开启并只从环境变量 / 本地忽略配置注入 api-key。
+  # 支持 Authorization: Bearer <key> 或 X-API-Key: <key>；公开路径白名单默认包含健康检查。
+  auth:
+    enabled: ${DEMO_AUTH_ENABLED:false}
+    mode: ${DEMO_AUTH_MODE:apikey}
+    api-key: ${DEMO_AUTH_API_KEY:}
+    api-key-user-id: ${DEMO_AUTH_API_KEY_USER_ID:api-key-user}
+    api-key-roles:
+      - USER
+    public-paths:
+      - /health
+      - /actuator/health
+
 logging:
   level:
     root: WARN

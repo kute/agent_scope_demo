@@ -12,7 +12,14 @@ import java.nio.file.Path;
 import javax.sql.DataSource;
 
 import lombok.extern.slf4j.Slf4j;
+import org.example.scaffold.common.crypto.SensitiveTextCipher;
 import org.example.scaffold.persistence.PermissionSql;
+import org.example.scaffold.persistence.message.ConversationMessageStore;
+import org.example.scaffold.persistence.message.JdbcConversationMessageStore;
+import org.example.scaffold.persistence.message.MessageSql;
+import org.example.scaffold.persistence.run.AgentRunSql;
+import org.example.scaffold.persistence.run.AgentRunStore;
+import org.example.scaffold.persistence.run.JdbcAgentRunStore;
 import org.example.scaffold.properties.AgentStateProperties;
 import org.example.scaffold.persistence.JdbcPermissionStateStore;
 import org.example.scaffold.persistence.PermissionAwareAgentStateStore;
@@ -23,6 +30,7 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * 应用装配层：把数据库持久化组件（{@code org.example.scaffold.persistence}）装配成 Spring Bean。
@@ -87,6 +95,32 @@ public class PersistenceConfiguration {
     }
 
     /**
+     * run 状态存储（表 {@code agent_run}，数据库是 run 生命周期的事实源）。
+     *
+     * <p>构造时校验表存在，缺表在启动阶段快速失败并提示执行初始化脚本。
+     */
+    @Bean
+    public AgentRunStore agentRunStore(DataSource dataSource) {
+        AgentRunStore store = new JdbcAgentRunStore(new JdbcTemplate(dataSource));
+        log.info("[persistence] run 状态存储初始化完成：table={}", AgentRunSql.TABLE_NAME);
+        return store;
+    }
+
+    /**
+     * 会话消息存储（表 {@code conversation_message}，正文经 {@link SensitiveTextCipher} 加解密）。
+     *
+     * <p>构造时校验表存在；未配置加解密密钥时仍可启动，但首次读写密文会快速失败并提示注入密钥。
+     */
+    @Bean
+    public ConversationMessageStore conversationMessageStore(
+            DataSource dataSource, SensitiveTextCipher sensitiveTextCipher) {
+        ConversationMessageStore store =
+                new JdbcConversationMessageStore(new JdbcTemplate(dataSource), sensitiveTextCipher);
+        log.info("[persistence] 会话消息存储初始化完成：table={}", MessageSql.TABLE_NAME);
+        return store;
+    }
+
+    /**
      * 暴露给 AgentScope 的 {@link AgentStateStore} Bean。
      *
      * <p>组装顺序：官方 JDBC 存储 → 落库裁剪 → 权限感知装饰器。说明：
@@ -120,10 +154,12 @@ public class PersistenceConfiguration {
                 jdbcAgentStateStore, stateProperties.getContextKeepMessages());
         PermissionContextState defaultPermission = defaultPermissionProvider.getIfAvailable(
                 () -> PermissionContextState.builder().mode(PermissionMode.DEFAULT).build());
-        log.info("[persistence] 数据库方言={}，状态表={}，权限表={}，落库保留消息数={}",
+        log.info("[persistence] 数据库方言={}，状态表={}，权限表={}，run 表={}，消息表={}，落库保留消息数={}",
                 dialect.getClass().getSimpleName(),
                 dialect.sessionStateTableName(),
                 PermissionSql.TABLE_NAME,
+                AgentRunSql.TABLE_NAME,
+                MessageSql.TABLE_NAME,
                 stateProperties.getContextKeepMessages());
         return new PermissionAwareAgentStateStore(
                 trimmingStore, permissionStateStore, defaultPermission);

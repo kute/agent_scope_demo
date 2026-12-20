@@ -59,3 +59,64 @@ CREATE TABLE IF NOT EXISTS agentscope_model_config (
   updated_at        BIGINT       NOT NULL,
   updated_by        VARCHAR(64)
 );
+
+-- ---------------------------------------------------------------------------
+-- 表 4：长任务 run 状态表（JdbcAgentRunStore 读写，数据库是事实源）
+-- status：QUEUED / RUNNING / COMPLETED / FAILED / CANCELLED
+-- active_key：活跃态固定为 'ACTIVE'，终态为 NULL；唯一约束保证单会话仅一个活跃 run。
+-- attempt 同时作为 fencing token，CAS 更新失败即表示被新 Worker 或 Reaper 抢占。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agent_run (
+  run_id              VARCHAR(64)  NOT NULL PRIMARY KEY,
+  session_id          VARCHAR(191) NOT NULL,
+  user_id             VARCHAR(191) NOT NULL,
+  status              VARCHAR(24)  NOT NULL,
+  active_key          VARCHAR(16)           DEFAULT NULL,
+  input_message_id    VARCHAR(64)           DEFAULT NULL,
+  output_message_id   VARCHAR(64)           DEFAULT NULL,
+  error_code          VARCHAR(64)           DEFAULT NULL,
+  error_message       VARCHAR(512)          DEFAULT NULL,
+  attempt             INTEGER      NOT NULL DEFAULT 0,
+  max_attempts        INTEGER      NOT NULL DEFAULT 3,
+  lease_owner         VARCHAR(128)          DEFAULT NULL,
+  lease_until         BIGINT                DEFAULT NULL,
+  cancel_requested    INTEGER      NOT NULL DEFAULT 0,
+  idempotency_key     VARCHAR(128) NOT NULL,
+  trace_id            VARCHAR(64)           DEFAULT NULL,
+  usage_json          TEXT                  DEFAULT NULL,
+  created_at          BIGINT       NOT NULL,
+  started_at          BIGINT                DEFAULT NULL,
+  finished_at         BIGINT                DEFAULT NULL,
+  updated_at          BIGINT       NOT NULL,
+  CONSTRAINT uq_agent_run_user_idempotency UNIQUE (user_id, idempotency_key),
+  CONSTRAINT uq_agent_run_session_active UNIQUE (session_id, active_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_run_session_status
+  ON agent_run (session_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_agent_run_status_lease
+  ON agent_run (status, lease_until);
+
+-- ---------------------------------------------------------------------------
+-- 表 5：会话消息表（JdbcConversationMessageStore 读写）
+-- content_encrypted 只保存 ENC1: 前缀 AES-256-GCM 密文，不保存明文正文；
+-- metadata_json 仅放 usage/model 等低敏摘要，不放密钥与正文。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS conversation_message (
+  message_id         VARCHAR(64)  NOT NULL PRIMARY KEY,
+  session_id         VARCHAR(191) NOT NULL,
+  run_id             VARCHAR(64)           DEFAULT NULL,
+  user_id            VARCHAR(191) NOT NULL,
+  role               VARCHAR(16)  NOT NULL,
+  content_encrypted  TEXT         NOT NULL,
+  content_type       VARCHAR(32)  NOT NULL DEFAULT 'text',
+  metadata_json      TEXT                  DEFAULT NULL,
+  created_at         BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_message_session_created
+  ON conversation_message (session_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_message_run
+  ON conversation_message (run_id);

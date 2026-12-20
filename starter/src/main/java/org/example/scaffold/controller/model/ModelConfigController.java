@@ -1,22 +1,22 @@
 package org.example.scaffold.controller.model;
 
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.controller.model.dto.ModelConfigResponse;
 import org.example.scaffold.model.service.ModelConfigInput;
 import org.example.scaffold.model.service.ModelConfigService;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
- * 模型配置管理 HTTP 接口。
+ * 模型配置管理 HTTP 接口（WebFlux）。
  *
  * <p>接口列表：
  * <ul>
@@ -26,7 +26,10 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code POST /api/model/config/refresh}：重新读取数据库并刷新模型。</li>
  * </ul>
  *
- * <p>说明：本接口用于内部管理 / 本地测试，生产环境应在外层接入鉴权与访问控制。
+ * <p>说明：模型配置读写与加解密是阻塞操作，统一调度到
+ * {@link Schedulers#boundedElastic()}，禁止在 Netty 事件循环中执行 JDBC。
+ * 参数异常与服务端异常由全局异常处理器统一转换为 {@code {code, message, traceId}}。
+ * 本接口默认受 {@code demo.auth.*} 最小鉴权保护（默认关闭，生产应开启）。
  */
 @RestController
 @RequestMapping("/api/model/config")
@@ -42,29 +45,32 @@ public class ModelConfigController {
 
     /** 查询当前生效模型配置（脱敏）。 */
     @GetMapping
-    public ModelConfigResponse current() {
-        ModelConfigResponse response = ModelConfigResponse.from(modelConfigService.currentConfig());
-        log.info(
-                "[model] HTTP 查询当前配置：active={}，source={}，provider={}，modelName={}",
-                response.active(),
-                response.source(),
-                response.provider(),
-                response.modelName());
-        return response;
+    public Mono<ModelConfigResponse> current() {
+        return blocking(() -> {
+            ModelConfigResponse response =
+                    ModelConfigResponse.from(modelConfigService.currentConfig());
+            log.info(
+                    "[model] HTTP 查询当前配置：active={}，source={}，provider={}，modelName={}",
+                    response.active(),
+                    response.source(),
+                    response.provider(),
+                    response.modelName());
+            return response;
+        });
     }
 
     /** 保存默认配置并热切换；API Key 明文只在此请求体中出现，落库前会加密。 */
     @PutMapping
-    public ModelConfigResponse update(@RequestBody ModelConfigInput input) {
+    public Mono<ModelConfigResponse> update(@RequestBody ModelConfigInput input) {
         log.info("[model] HTTP 保存模型配置请求：{}", input);
-        return ModelConfigResponse.from(modelConfigService.saveConfig(input));
+        return blocking(() -> ModelConfigResponse.from(modelConfigService.saveConfig(input)));
     }
 
     /** 删除数据库默认配置并回退兜底配置。 */
     @DeleteMapping
-    public ModelConfigResponse clear() {
+    public Mono<ModelConfigResponse> clear() {
         log.info("[model] HTTP 清除数据库模型配置并回退兜底配置");
-        return ModelConfigResponse.from(modelConfigService.clearConfig());
+        return blocking(() -> ModelConfigResponse.from(modelConfigService.clearConfig()));
     }
 
     /**
@@ -75,28 +81,16 @@ public class ModelConfigController {
      * 不传输 {@code Model}、API Key 或密文。当前实现尚未接入 MQ。
      */
     @PostMapping("/refresh")
-    public ModelConfigResponse refresh() {
+    public Mono<ModelConfigResponse> refresh() {
         log.info("[model] HTTP 触发当前节点模型配置刷新");
-        modelConfigService.refresh();
-        return ModelConfigResponse.from(modelConfigService.currentConfig());
+        return blocking(() -> {
+            modelConfigService.refresh();
+            return ModelConfigResponse.from(modelConfigService.currentConfig());
+        });
     }
 
-    /** 参数校验失败统一返回 400，错误信息不包含明文 Key。 */
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ApiError> handleBadRequest(IllegalArgumentException e) {
-        log.warn("[model] HTTP 模型配置请求参数非法：{}", e.getMessage());
-        return ResponseEntity.badRequest().body(new ApiError(e.getMessage()));
-    }
-
-    /** 服务端状态异常（如未配置加密密钥、持久化失败）统一返回 500。 */
-    @ExceptionHandler(IllegalStateException.class)
-    public ResponseEntity<ApiError> handleStateError(IllegalStateException e) {
-        log.error("[model] HTTP 模型配置服务端状态异常：{}", e.getMessage(), e);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(new ApiError(e.getMessage()));
-    }
-
-    /** 错误响应体。 */
-    public record ApiError(String error) {
+    /** 把阻塞的 JDBC/加解密调用调度到有界弹性线程池，避免占用 Netty 事件循环。 */
+    private static <T> Mono<T> blocking(Supplier<T> supplier) {
+        return Mono.fromCallable(supplier::get).subscribeOn(Schedulers.boundedElastic());
     }
 }

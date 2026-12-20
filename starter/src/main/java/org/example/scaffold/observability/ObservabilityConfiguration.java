@@ -1,0 +1,41 @@
+package org.example.scaffold.observability;
+
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.example.scaffold.properties.ObservabilityProperties;
+
+/**
+ * 可观测性基础装配：注册指标门面。
+ *
+ * <p>OTel 追踪为可选能力，独立放在 {@link OtelConfiguration} 中，默认关闭、不影响主链路。
+ * TraceId 过滤器由 {@link TraceFilter} 按 {@code demo.observability.trace.enabled} 条件装配。
+ */
+@Configuration
+@EnableConfigurationProperties(ObservabilityProperties.class)
+public class ObservabilityConfiguration {
+
+    /**
+     * 指标门面：存在 {@link MeterRegistry} 时写入指标，否则安全降级为空操作。
+     *
+     * @param registryProvider Spring 容器中的 MeterRegistry（可选）
+     * @return AgentMetrics
+     */
+    @Bean
+    public AgentMetrics agentMetrics(ObjectProvider<MeterRegistry> registryProvider) {
+        return new AgentMetrics(registryProvider.getIfAvailable());
+    }
+
+    /**
+     * run 执行链路指标门面：存在 {@link MeterRegistry} 时写入指标，否则安全降级为空操作。
+     *
+     * @param registryProvider Spring 容器中的 MeterRegistry（可选）
+     * @return RunMetrics
+     */
+    @Bean
+    public RunMetrics runMetrics(ObjectProvider<MeterRegistry> registryProvider) {
+        return new RunMetrics(registryProvider.getIfAvailable());
+    }
+}

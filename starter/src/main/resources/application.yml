@@ -10,10 +10,10 @@
 #
 # 脚手架属性由 org.example.scaffold.properties.AgentProperties 绑定并校验；
 # 脚手架层属性（agentscope.state.* / agentscope.model.crypto.*）分别由 AgentStateProperties、ModelCryptoProperties 绑定。
-# HTTP 管理接口默认监听 8080，可通过 SERVER_PORT 或 --server.port 覆盖。
+# HTTP 管理接口默认监听 8081，可通过 SERVER_PORT 或 --server.port 覆盖。
 # ============================================================================
 server:
-  port: ${SERVER_PORT:8080}
+  port: ${SERVER_PORT:8081}
 
 spring:
   application:
@@ -208,6 +208,8 @@ demo:
     batch-size: ${DEMO_RETENTION_BATCH_SIZE:500}
 
 logging:
+  # 日志实现为 Log4j2，格式与 MDC 字段（traceId/spanId/runId/sessionId/userId）在 log4j2.properties 中定义
+  config: classpath:log4j2.properties
   level:
     root: WARN
     org.example: INFO

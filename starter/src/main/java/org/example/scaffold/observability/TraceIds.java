@@ -152,6 +152,15 @@ public final class TraceIds {
         return String.format("%016x%016x", high, low);
     }
 
+    /** 生成随机 16 位十六进制 SpanId（非全零）。 */
+    public static String randomSpanId() {
+        long value = ThreadLocalRandom.current().nextLong();
+        if (value == 0L) {
+            value = 1L;
+        }
+        return String.format("%016x", value);
+    }
+
     private static boolean allZero(String value) {
         for (int i = 0; i < value.length(); i++) {
             if (value.charAt(i) != '0') {

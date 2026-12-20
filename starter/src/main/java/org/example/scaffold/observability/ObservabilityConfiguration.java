@@ -1,6 +1,8 @@
 package org.example.scaffold.observability;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
+import org.example.scaffold.common.logging.ReactorLogContext;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -16,6 +18,12 @@ import org.example.scaffold.properties.ObservabilityProperties;
 @Configuration
 @EnableConfigurationProperties(ObservabilityProperties.class)
 public class ObservabilityConfiguration {
+
+    /** 安装 Reactor Context → MDC 传播钩子，保证异步线程日志同样携带 traceId 等链路字段。 */
+    @PostConstruct
+    void installLogContextPropagation() {
+        ReactorLogContext.install();
+    }
 
     /**
      * 指标门面：存在 {@link MeterRegistry} 时写入指标，否则安全降级为空操作。

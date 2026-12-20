@@ -133,7 +133,7 @@ export AGENTSCOPE_MODEL_CRYPTO_SALT='0123456789abcdef0123456789abcdef'
 
 #### 1.3 HTTP 管理接口
 
-服务启动后默认监听 `8080`（可通过 `SERVER_PORT` 或 `server.port` 覆盖），提供模型配置管理接口：
+服务启动后默认监听 `8081`（可通过 `SERVER_PORT` 或 `server.port` 覆盖），提供模型配置管理接口：
 
 | 方法 | 路径 | 说明 |
 | - | - | - |
@@ -144,19 +144,19 @@ export AGENTSCOPE_MODEL_CRYPTO_SALT='0123456789abcdef0123456789abcdef'
 
 ```bash
 # 查询当前配置
-curl http://localhost:8080/api/model/config
+curl http://localhost:8081/api/model/config
 
 # 更新配置：apiKey 明文仅出现在请求中，服务端加密为 ENC1: 密文后入库
-curl -X PUT http://localhost:8080/api/model/config \
+curl -X PUT http://localhost:8081/api/model/config \
   -H 'Content-Type: application/json' \
   -d '{"provider":"openai","modelName":"gpt-4.1-mini","baseUrl":"https://api.openai.com/v1",
        "apiKey":"sk-xxxxxx","stream":true,"enabled":true,"updatedBy":"admin"}'
 
 # 外部直接改库后刷新
-curl -X POST http://localhost:8080/api/model/config/refresh
+curl -X POST http://localhost:8081/api/model/config/refresh
 
 # 清除数据库配置并回退 demo.model.*
-curl -X DELETE http://localhost:8080/api/model/config
+curl -X DELETE http://localhost:8081/api/model/config
 ```
 
 - API Key 留空且不传 `clearApiKey` 时保留已有密文；传 `"clearApiKey": true` 时清除密文并改为继承 `demo.model.api-key`。
@@ -239,7 +239,7 @@ WebFlux 提供长任务 Run API：`POST` 创建 run 后立即返回 `runId + str
 创建 run 请求与响应示例：
 
 ```bash
-curl -X POST http://localhost:8080/api/chat/runs \
+curl -X POST http://localhost:8081/api/chat/runs \
   -H 'Content-Type: application/json' \
   -H 'X-API-Key: <api-key>' \
   -d '{"sessionId":"s-1","input":"请帮我总结这份文档","idempotencyKey":"idem-001"}'
@@ -291,7 +291,7 @@ data:{"type":"RUN_COMPLETED","runId":"...","status":"COMPLETED","outputMessageId
 
 ```bash
 # 断线续流示例：请求头 Last-Event-ID 优先于 lastEventId 查询参数
-curl -N http://localhost:8080/api/chat/runs/<runId>/stream \
+curl -N http://localhost:8081/api/chat/runs/<runId>/stream \
   -H 'Accept: text/event-stream' \
   -H 'Last-Event-ID: 0:12' \
   -H 'X-API-Key: <api-key>'

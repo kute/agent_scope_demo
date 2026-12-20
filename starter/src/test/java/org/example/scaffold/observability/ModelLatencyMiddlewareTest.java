@@ -7,9 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -22,11 +19,16 @@ import io.agentscope.core.model.Model;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.example.scaffold.runtime.contract.RuntimeContextKeys;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 
 /**
@@ -36,23 +38,30 @@ class ModelLatencyMiddlewareTest {
 
     private SimpleMeterRegistry registry;
     private Logger logger;
-    private ListAppender<ILoggingEvent> appender;
+    private AbstractAppender appender;
+    private final List<String> capturedLogs = new CopyOnWriteArrayList<>();
     private ModelLatencyMiddleware middleware;
 
     @BeforeEach
     void setUp() {
         registry = new SimpleMeterRegistry();
         middleware = new ModelLatencyMiddleware(new AgentMetrics(registry));
-        logger = (Logger) LoggerFactory.getLogger(ModelLatencyMiddleware.class);
-        appender = new ListAppender<>();
+        logger = (Logger) LogManager.getLogger(ModelLatencyMiddleware.class);
+        appender = new AbstractAppender("test-capture", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                capturedLogs.add(event.getMessage().getFormattedMessage());
+            }
+        };
         appender.start();
         logger.addAppender(appender);
     }
 
     @AfterEach
     void tearDown() {
-        logger.detachAppender(appender);
+        logger.removeAppender(appender);
         appender.stop();
+        capturedLogs.clear();
         registry.close();
     }
 
@@ -151,8 +160,8 @@ class ModelLatencyMiddlewareTest {
 
     private String joinedLogs() {
         StringBuilder builder = new StringBuilder();
-        for (ILoggingEvent event : appender.list) {
-            builder.append(event.getFormattedMessage()).append('\n');
+        for (String message : capturedLogs) {
+            builder.append(message).append('\n');
         }
         return builder.toString();
     }

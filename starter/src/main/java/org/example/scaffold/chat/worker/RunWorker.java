@@ -2,6 +2,7 @@ package org.example.scaffold.chat.worker;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -19,6 +20,7 @@ import org.example.scaffold.chat.event.RunEventPublisher;
 import org.example.scaffold.chat.queue.RunCommand;
 import org.example.scaffold.chat.queue.RunCommandHandler;
 import org.example.scaffold.chat.run.RunStatus;
+import org.example.scaffold.common.logging.LogContext;
 import org.example.scaffold.observability.RunMetrics;
 import org.example.scaffold.persistence.message.ConversationMessage;
 import org.example.scaffold.persistence.message.ConversationMessageStore;
@@ -262,26 +264,33 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
     }
 
     private void executeSafely(ActiveExecution active) {
-        try {
-            if (active.abandoned) {
-                return;
-            }
-            execute(active);
-        } catch (Throwable error) {
-            log.error("[worker] run 执行出现未预期异常：runId={}，attempt={}",
-                    active.runId, active.attempt, error);
-            if (!active.abandoned) {
-                try {
-                    finalizeFailure(active, "RUNTIME_ERROR", "任务执行出现内部错误");
-                } catch (RuntimeException e) {
-                    log.error("[worker] 未预期异常后写入失败终态失败：runId={}", active.runId, e);
+        Map<String, String> mdcFields = Map.of(
+                LogContext.TRACE_ID, active.traceId == null ? "" : active.traceId,
+                LogContext.RUN_ID, active.runId,
+                LogContext.SESSION_ID, active.sessionId,
+                LogContext.USER_ID, active.userId);
+        try (LogContext.Scope ignored = LogContext.open(mdcFields)) {
+            try {
+                if (active.abandoned) {
+                    return;
                 }
-            }
-        } finally {
-            activeExecutions.remove(active.runId, active);
-            slots.release();
-            synchronized (idleMonitor) {
-                idleMonitor.notifyAll();
+                execute(active);
+            } catch (Throwable error) {
+                log.error("[worker] run 执行出现未预期异常：runId={}，attempt={}",
+                        active.runId, active.attempt, error);
+                if (!active.abandoned) {
+                    try {
+                        finalizeFailure(active, "RUNTIME_ERROR", "任务执行出现内部错误");
+                    } catch (RuntimeException e) {
+                        log.error("[worker] 未预期异常后写入失败终态失败：runId={}", active.runId, e);
+                    }
+                }
+            } finally {
+                activeExecutions.remove(active.runId, active);
+                slots.release();
+                synchronized (idleMonitor) {
+                    idleMonitor.notifyAll();
+                }
             }
         }
     }

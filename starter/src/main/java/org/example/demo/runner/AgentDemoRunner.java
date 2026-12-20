@@ -13,6 +13,7 @@ import io.agentscope.harness.agent.HarnessAgent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
@@ -20,10 +21,14 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.example.demo.channel.ChannelDemo;
+import org.example.scaffold.common.logging.LogContext;
+import org.example.scaffold.common.logging.ReactorLogContext;
 import org.example.scaffold.component.EventPrinter;
 import org.example.scaffold.model.config.ModelConfig;
 import org.example.scaffold.model.service.ModelConfigService;
+import org.example.scaffold.observability.TraceIds;
 import org.example.scaffold.properties.AgentProperties;
+import org.example.scaffold.runtime.contract.RuntimeContextKeys;
 import org.example.demo.init.DemoPermissionPolicy;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -68,6 +73,8 @@ public class AgentDemoRunner implements ApplicationRunner {
         this.modelConfigService = modelConfigService;
         this.agent = agent;
         this.channelDemo = channelDemo;
+        // 确保 Reactor 异步线程可从 Context 同步链路字段到 MDC（幂等）。
+        ReactorLogContext.install();
     }
 
     @Override
@@ -83,13 +90,18 @@ public class AgentDemoRunner implements ApplicationRunner {
         // 1. 判断模型是否已激活：数据库 agentscope_model_config 无启用配置且 demo.model.api-key 为空时，
         //    ModelConfigService 会在启动时标记为离线，Runner 打印离线说明（不调用模型）。
         if (!modelConfigService.hasActiveModel()) {
-            printOfflineGuide();
+            try (LogContext.Scope ignored = openTraceScope(newTraceId(), "demo-user", "")) {
+                printOfflineGuide();
+            }
             return;
         }
 
         // 2. 打印装配概览：只读调用 HarnessAgent / WorkspaceManager / Toolkit 等 getter，
         // 验证 Spring 装配后的各组件与 application.yml 配置一致（不消耗模型调用）。
-        printAgentOverview(agent);
+        String overviewTraceId = newTraceId();
+        try (LogContext.Scope ignored = openTraceScope(overviewTraceId, "demo-user", "")) {
+            printAgentOverview(agent);
+        }
 
         // 3. 根据启动参数选择交互对话或引导式自动演示；两条路径都会实际调用 AgentScope 方法。
         try {
@@ -203,84 +215,118 @@ public class AgentDemoRunner implements ApplicationRunner {
     private void runGuidedDemo(HarnessAgent agent) {
         String userId = "demo-user";
         String sessionId = "demo-session-1";
-        // 验证点：RuntimeContext.builder() 构造单次/会话调用上下文，userId + sessionId 决定 AgentState 的隔离键；
-        // put(...) 可携带业务自定义属性，中间件和工具可从 RuntimeContext 读取（不持久化为对话消息）。
-        RuntimeContext ctx = RuntimeContext.builder()
-                .userId(userId)
-                .sessionId(sessionId)
-                .put("demo.scene", "guided-demo")
-                .build();
+        // 每个演示段落视为一个独立测试：各自生成独立 traceId，写入 MDC 与 RuntimeContext，
+        // 日志中通过 traceId 即可区分不同演示段落的输出。
 
         // ---------- 1. 基础 ReAct 循环：工具调用 + 流式事件 + 中间件 ----------
         // 验证内容：agent.streamEvents 驱动完整 ReAct 循环——模型推理 -> 调用 calculate / get_current_time ->
         // 工具结果回填 -> 模型总结；第一轮 verbose=true 展示工具开始/结束等事件，中间件观察推理/行动耗时。
-        log.info("\n========== 演示 1：ReAct 循环 / 工具 / 中间件 / 消息与事件 ==========");
-        String prompt1 = "请完成两件小事：1) 调用 calculate 计算 (12+8)*3/5；"
-                + "2) 调用 get_current_time 查询 Asia/Shanghai 当前时间。最后用一句话总结。";
-        streamWithHitl(agent, prompt1, ctx, () -> true, true);
+        String traceId1 = newTraceId();
+        try (LogContext.Scope ignored = openTraceScope(traceId1, userId, sessionId)) {
+            // 验证点：RuntimeContext.builder() 构造单次/会话调用上下文，userId + sessionId 决定 AgentState 的隔离键；
+            // put(...) 可携带业务自定义属性，中间件和工具可从 RuntimeContext 读取（不持久化为对话消息）。
+            RuntimeContext ctx1 = RuntimeContext.builder()
+                    .userId(userId)
+                    .sessionId(sessionId)
+                    .put(RuntimeContextKeys.TRACE_ID, traceId1)
+                    .put("demo.scene", "guided-demo")
+                    .build();
+            log.info("\n========== 演示 1：ReAct 循环 / 工具 / 中间件 / 消息与事件 ==========");
+            String prompt1 = "请完成两件小事：1) 调用 calculate 计算 (12+8)*3/5；"
+                    + "2) 调用 get_current_time 查询 Asia/Shanghai 当前时间。最后用一句话总结。";
+            streamWithHitl(agent, prompt1, ctx1, () -> true, true);
+        }
 
         // ---------- 2. 权限系统 + HITL 人工确认 ----------
         // 验证内容：save_note 命中 ALLOW 规则直接执行并落笔记文件；delete_note 命中 ASK 规则触发 HITL，
         // streamWithHitl 收集 RequireUserConfirmEvent、构造 ConfirmResult 后恢复执行（此处 approver 固定同意，
         // 交互模式下会改为询问 y/n），用于验证规则决策 + 工具内置 checkPermissions + 人工确认闭环。
-        log.info("\n========== 演示 2：Permission System + HITL 人工确认 ==========");
-        String prompt2 = "请依次做两件事：1) 调用 save_note，标题为 meeting，内容为“周会纪要：周四下午三点”；"
-                + "2) 调用 delete_note 删除路径 demo-user/meeting.md。";
-        streamWithHitl(agent, prompt2, ctx, () -> true, true);
+        String traceId2 = newTraceId();
+        try (LogContext.Scope ignored = openTraceScope(traceId2, userId, sessionId)) {
+            RuntimeContext ctx2 = RuntimeContext.builder()
+                    .userId(userId)
+                    .sessionId(sessionId)
+                    .put(RuntimeContextKeys.TRACE_ID, traceId2)
+                    .put("demo.scene", "guided-demo")
+                    .build();
+            log.info("\n========== 演示 2：Permission System + HITL 人工确认 ==========");
+            String prompt2 = "请依次做两件事：1) 调用 save_note，标题为 meeting，内容为“周会纪要：周四下午三点”；"
+                    + "2) 调用 delete_note 删除路径 demo-user/meeting.md。";
+            streamWithHitl(agent, prompt2, ctx2, () -> true, true);
+        }
 
         // ---------- 3. 上下文与 AgentState：跨轮次持久化 + 会话隔离 ----------
         // 验证内容：stateOf 经 Agent 委托读取 (userId, sessionId) 的 AgentState；
         // getContext().size() 反映跨轮次累积的上下文消息数，getSummary() 可观察压缩摘要。
-        log.info("\n========== 演示 3：上下文与 AgentState（持久化 + 会话隔离） ==========");
-        AgentState state = stateOf(agent, userId, sessionId);
-        log.info("[state] 会话 {} 当前上下文消息数={}, summary={}",
-                sessionId, state.getContext().size(),
-                state.getSummary() == null ? "(无)" : state.getSummary());
+        String traceId3 = newTraceId();
+        try (LogContext.Scope ignored = openTraceScope(traceId3, userId, sessionId)) {
+            log.info("\n========== 演示 3：上下文与 AgentState（持久化 + 会话隔离） ==========");
+            AgentState state = stateOf(agent, userId, sessionId);
+            log.info("[state] 会话 {} 当前上下文消息数={}, summary={}",
+                    sessionId, state.getContext().size(),
+                    state.getSummary() == null ? "(无)" : state.getSummary());
 
-        // 验证内容：同一会话继续提问，Agent 应能根据上轮工具调用与回答回忆已保存的笔记标题（上下文跨轮保持）。
-        String prompt3 = "不调用工具，仅根据我们当前的对话回答：刚才让你保存的笔记标题是什么？";
-        streamWithHitl(agent, prompt3, ctx, () -> true, false);
+            // 验证内容：同一会话继续提问，Agent 应能根据上轮工具调用与回答回忆已保存的笔记标题（上下文跨轮保持）。
+            RuntimeContext ctx3 = RuntimeContext.builder()
+                    .userId(userId)
+                    .sessionId(sessionId)
+                    .put(RuntimeContextKeys.TRACE_ID, traceId3)
+                    .build();
+            String prompt3 = "不调用工具，仅根据我们当前的对话回答：刚才让你保存的笔记标题是什么？";
+            streamWithHitl(agent, prompt3, ctx3, () -> true, false);
 
-        // 新会话：换 sessionId 构造独立 RuntimeContext，验证会话隔离——新会话上下文为空，不应知道上个会话的笔记标题。
-        RuntimeContext otherSession = RuntimeContext.builder()
-                .userId(userId)
-                .sessionId("demo-session-2")
-                .build();
-        // 验证点：调用 agent.getDelegate().getAgentState(...) 读取新会话，上下文消息数应为 0。
-        log.info("\n[state] 新会话 demo-session-2 的上下文消息数={}（应为 0，实现会话隔离）",
-                stateOf(agent, userId, "demo-session-2").getContext().size());
-        String prompt4 = "不调用工具，仅回答：你知道我刚才保存的笔记标题吗？不知道请直接说不知道。";
-        streamWithHitl(agent, prompt4, otherSession, () -> true, false);
+            // 新会话：换 sessionId 构造独立 RuntimeContext，验证会话隔离——新会话上下文为空，不应知道上个会话的笔记标题。
+            RuntimeContext otherSession = RuntimeContext.builder()
+                    .userId(userId)
+                    .sessionId("demo-session-2")
+                    .put(RuntimeContextKeys.TRACE_ID, traceId3)
+                    .build();
+            // 验证点：调用 agent.getDelegate().getAgentState(...) 读取新会话，上下文消息数应为 0。
+            log.info("\n[state] 新会话 demo-session-2 的上下文消息数={}（应为 0，实现会话隔离）",
+                    stateOf(agent, userId, "demo-session-2").getContext().size());
+            String prompt4 = "不调用工具，仅回答：你知道我刚才保存的笔记标题吗？不知道请直接说不知道。";
+            streamWithHitl(agent, prompt4, otherSession, () -> true, false);
+        }
 
         // ---------- 4. Plan Mode：程序化进入 / 退出 + 对话中写计划 ----------
         // 验证内容：通过 HarnessAgent 的 Plan Mode API 程序化切换计划模式，并在 isPlanModeActive 中观察状态变化。
-        log.info("\n========== 演示 4：Plan Mode 计划模式 ==========");
-        RuntimeContext planCtx = RuntimeContext.builder().userId(userId).sessionId("plan-session").build();
-        // 验证点：新会话初始 isPlanModeActive=false；enterPlanMode/exitPlanMode 是程序化开关，
-        // 实际会更新该会话的 AgentState.planModeContext，可直接生效而不经过 HITL。
-        log.info("[plan] 进入前 isPlanModeActive={}", agent.isPlanModeActive(planCtx));
-        agent.enterPlanMode(planCtx);
-        log.info("[plan] 已进入计划模式（只读阶段）isPlanModeActive={}", agent.isPlanModeActive(planCtx));
-        agent.exitPlanMode(planCtx);
-        log.info("[plan] 程序化退出后 isPlanModeActive={}（程序化退出不触发 HITL；模型调用 plan_exit 时才需要用户确认）",
-                agent.isPlanModeActive(planCtx));
+        String traceId4 = newTraceId();
+        try (LogContext.Scope ignored = openTraceScope(traceId4, userId, "plan-session")) {
+            log.info("\n========== 演示 4：Plan Mode 计划模式 ==========");
+            RuntimeContext planCtx = RuntimeContext.builder()
+                    .userId(userId)
+                    .sessionId("plan-session")
+                    .put(RuntimeContextKeys.TRACE_ID, traceId4)
+                    .build();
+            // 验证点：新会话初始 isPlanModeActive=false；enterPlanMode/exitPlanMode 是程序化开关，
+            // 实际会更新该会话的 AgentState.planModeContext，可直接生效而不经过 HITL。
+            log.info("[plan] 进入前 isPlanModeActive={}", agent.isPlanModeActive(planCtx));
+            agent.enterPlanMode(planCtx);
+            log.info("[plan] 已进入计划模式（只读阶段）isPlanModeActive={}", agent.isPlanModeActive(planCtx));
+            agent.exitPlanMode(planCtx);
+            log.info("[plan] 程序化退出后 isPlanModeActive={}（程序化退出不触发 HITL；模型调用 plan_exit 时才需要用户确认）",
+                    agent.isPlanModeActive(planCtx));
 
-        // 验证内容：让模型自行调用 plan_enter 进入计划模式，再用 plan_write 写入 plans/PLAN.md，
-        // 检查 AgentState 中计划模式仍处于激活状态且工作区生成了计划文件。
-        log.info("\n[plan] 让模型在对话中演示 Plan Mode（进入 -> plan_write 写 plans/PLAN.md）：");
-        String planPrompt = "请进入计划模式（调用 plan_enter），把我的需求“整理本项目的组件说明文档”写成一份简短计划"
-                + "（调用 plan_write 写入 plans/PLAN.md），先不要退出计划模式。";
-        streamWithHitl(agent, planPrompt, planCtx, () -> true, false);
-        // 验证点：isPlanModeActive 读取当前会话计划模式状态；Files.exists 检查 plan_write 工具是否真的写入文件。
-        log.info("[plan] 计划模式状态={}，plans/PLAN.md 是否存在={}",
-                agent.isPlanModeActive(planCtx),
-                Files.exists(agent.getWorkspaceManager().getWorkspace().resolve("plans/PLAN.md")));
+            // 验证内容：让模型自行调用 plan_enter 进入计划模式，再用 plan_write 写入 plans/PLAN.md，
+            // 检查 AgentState 中计划模式仍处于激活状态且工作区生成了计划文件。
+            log.info("\n[plan] 让模型在对话中演示 Plan Mode（进入 -> plan_write 写 plans/PLAN.md）：");
+            String planPrompt = "请进入计划模式（调用 plan_enter），把我的需求“整理本项目的组件说明文档”写成一份简短计划"
+                    + "（调用 plan_write 写入 plans/PLAN.md），先不要退出计划模式。";
+            streamWithHitl(agent, planPrompt, planCtx, () -> true, false);
+            // 验证点：isPlanModeActive 读取当前会话计划模式状态；Files.exists 检查 plan_write 工具是否真的写入文件。
+            log.info("[plan] 计划模式状态={}，plans/PLAN.md 是否存在={}",
+                    agent.isPlanModeActive(planCtx),
+                    Files.exists(agent.getWorkspaceManager().getWorkspace().resolve("plans/PLAN.md")));
+        }
 
         // ---------- 5. Channel：会话路由 + 每用户独立会话 ----------
         // 验证内容：委托 ChannelDemo 走 ChatUiChannel/Gateway 路径，验证会话路由、同步发送与流式事件投递；
         // 这里用 EventPrinter 作为事件消费者，把 AgentEvent 打印出来。
-        EventPrinter channelPrinter = new EventPrinter();
-        channelDemo.run(agent, event -> channelPrinter.onEvent(event, false));
+        String traceId5 = newTraceId();
+        try (LogContext.Scope ignored = openTraceScope(traceId5, userId, sessionId)) {
+            EventPrinter channelPrinter = new EventPrinter();
+            channelDemo.run(agent, event -> channelPrinter.onEvent(event, false));
+        }
     }
 
     // ==================================================================================
@@ -357,8 +403,17 @@ public class AgentDemoRunner implements ApplicationRunner {
 
             try {
                 // 验证内容：交互式调用走同一 streamWithHitl；遇到 ASK 权限决策时通过 askYesNo 在终端收集人工确认。
-                streamWithHitl(agent, line, ctx,
-                        () -> askYesNo(scanner, "是否允许上述操作？(y/n) "), false);
+                // 每次用户输入视为一次独立测试/调用，生成独立 traceId 写入 MDC 与 RuntimeContext。
+                String traceId = newTraceId();
+                RuntimeContext turnCtx = RuntimeContext.builder()
+                        .userId(userId)
+                        .sessionId(sessionId)
+                        .put(RuntimeContextKeys.TRACE_ID, traceId)
+                        .build();
+                try (LogContext.Scope ignored = openTraceScope(traceId, userId, sessionId)) {
+                    streamWithHitl(agent, line, turnCtx,
+                            () -> askYesNo(scanner, "是否允许上述操作？(y/n) "), false);
+                }
             } catch (Exception e) {
                 log.error("[错误] 调用失败: {}", e.getMessage());
             }
@@ -386,6 +441,10 @@ public class AgentDemoRunner implements ApplicationRunner {
             BooleanSupplier approver,
             boolean verbose) {
         Msg nextMessage = new UserMessage(userInput);
+        // 本段演示/调用的链路字段，写入 Reactor Context 供异步线程日志（EventPrinter/中间件等）使用。
+        String traceId = contextString(ctx, RuntimeContextKeys.TRACE_ID);
+        String userId = ctx == null || ctx.getUserId() == null ? "" : ctx.getUserId();
+        String sessionId = ctx == null || ctx.getSessionId() == null ? "" : ctx.getSessionId();
         // 最多处理 5 次确认循环，避免异常情况下无限循环。
         for (int round = 0; round < 5; round++) {
             EventPrinter printer = new EventPrinter();
@@ -396,6 +455,10 @@ public class AgentDemoRunner implements ApplicationRunner {
             // blockLast() 阻塞等待整条事件流结束（包括流被 HITL 暂停而结束的情况）。
             agent.streamEvents(nextMessage, ctx)
                     .doOnNext(event -> printer.onEvent(event, verbose && currentRound == 0))
+                    .contextWrite(reactorContext -> reactorContext
+                            .put(LogContext.TRACE_ID, traceId)
+                            .put(LogContext.USER_ID, userId)
+                            .put(LogContext.SESSION_ID, sessionId))
                     .blockLast();
             // 刷出 EventPrinter 行缓冲中尚未换行的尾部文本，避免后续日志与正文粘连。
             printer.ensureNewLine();
@@ -483,6 +546,36 @@ public class AgentDemoRunner implements ApplicationRunner {
 
         // 即使离线也演示一次消息构造。
         printMessageDemo();
+    }
+
+    /** 生成一次独立测试/演示段落使用的随机 traceId。 */
+    private static String newTraceId() {
+        return TraceIds.randomTraceId();
+    }
+
+    /** 读取 RuntimeContext 中的字符串字段，缺失返回空字符串。 */
+    private static String contextString(RuntimeContext ctx, String key) {
+        if (ctx == null) {
+            return "";
+        }
+        Object value = ctx.get(key);
+        return value == null ? "" : value.toString();
+    }
+
+    /**
+     * 打开单段演示的日志 MDC 作用域：写入 traceId、userId、sessionId，退出时恢复原值。
+     *
+     * @param traceId   本段独立 traceId
+     * @param userId    用户标识
+     * @param sessionId 会话标识（为空时不写入 MDC）
+     * @return 可关闭的 MDC 作用域
+     */
+    private static LogContext.Scope openTraceScope(String traceId, String userId, String sessionId) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put(LogContext.TRACE_ID, traceId);
+        fields.put(LogContext.USER_ID, userId);
+        fields.put(LogContext.SESSION_ID, sessionId);
+        return LogContext.open(fields);
     }
 
     /**

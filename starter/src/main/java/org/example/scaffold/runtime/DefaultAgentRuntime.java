@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import lombok.extern.slf4j.Slf4j;
+import org.example.scaffold.common.logging.LogContext;
 import org.example.scaffold.runtime.contract.AgentCommand;
 import org.example.scaffold.runtime.contract.AgentRuntime;
 import org.example.scaffold.runtime.contract.AgentRuntimeEvent;
@@ -52,7 +53,13 @@ public class DefaultAgentRuntime implements AgentRuntime {
     @Override
     public Flux<AgentRuntimeEvent> stream(AgentCommand command) {
         // 使用 defer 保证每次订阅才登记与创建 Agent，冷流可安全重试。
-        return Flux.defer(() -> startRun(command));
+        // 把链路字段写入 Reactor Context，配合 ReactorLogContext 在异步线程回调时同步到 MDC。
+        return Flux.defer(() -> startRun(command))
+                .contextWrite(context -> context
+                        .put(LogContext.TRACE_ID, command.traceId() == null ? "" : command.traceId())
+                        .put(LogContext.RUN_ID, command.runId())
+                        .put(LogContext.SESSION_ID, command.sessionId())
+                        .put(LogContext.USER_ID, command.userId()));
     }
 
     @Override

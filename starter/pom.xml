@@ -22,6 +22,18 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>
+            <!-- 排除默认 Logback，统一改用 Log4j2（配置见 src/main/resources/log4j2.properties） -->
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-logging</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- Log4j2 日志实现：支持 MDC 字段（traceId/spanId/runId/sessionId/userId）输出 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-log4j2</artifactId>
         </dependency>
         <!-- HTTP 接口：WebFlux + Reactor Netty，支撑模型配置 REST 与后续 SSE 流式响应 -->
         <dependency>
@@ -108,10 +120,28 @@
 
     <build>
         <plugins>
+            <!-- JDK 23+ 默认不再隐式运行注解处理器，显式声明 Lombok 处理器路径以保证编译通过 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                            <version>${lombok.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
             <!-- 支持 spring-boot:run 与可执行 JAR 打包 -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- 以仓库根目录为工作目录运行，保证相对路径 .agentscope/agentscope.db、.agentscope/workspace 与 README 约定一致 -->
+                    <workingDirectory>${project.basedir}/..</workingDirectory>
+                </configuration>
             </plugin>
         </plugins>
     </build>

@@ -208,9 +208,14 @@ public class KafkaRunQueue implements RunQueue {
         consumerProps.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         consumerProps.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, properties.getKafka().getMaxPollRecords());
         // 长任务执行期间避免超过 max.poll.interval.ms 被踢出消费组。
+        // 注意：Kafka 客户端要求该项为 32 位 Integer，直接传 Duration#toMillis() 的 Long 会触发类型校验异常。
+        long maxPollIntervalMs = properties.getRunTimeout()
+                .plus(properties.getShutdownGrace())
+                .plusMinutes(1)
+                .toMillis();
         consumerProps.put(
                 ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG,
-                properties.getRunTimeout().plus(properties.getShutdownGrace()).plusMinutes(1).toMillis());
+                (int) Math.min(Integer.MAX_VALUE, Math.max(1000L, maxPollIntervalMs)));
 
         KafkaConsumer<String, String> current = new KafkaConsumer<>(consumerProps);
         consumers.add(current);

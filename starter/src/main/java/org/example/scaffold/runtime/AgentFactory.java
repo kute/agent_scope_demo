@@ -1,8 +1,11 @@
 package org.example.scaffold.runtime;
 
 import io.agentscope.core.model.Model;
+import io.agentscope.core.skill.AgentSkill;
+import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.core.skill.repository.ClasspathSkillRepository;
 import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.IsolationScope;
@@ -15,18 +18,28 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
+import org.example.scaffold.admin.AdminConfigService;
+import org.example.scaffold.admin.CustomRegistryService;
+import org.example.scaffold.admin.CustomToolDefinition;
 import org.example.scaffold.component.compaction.CompactionConfiguration;
+import org.example.scaffold.component.tools.HttpAgentTool;
 import org.example.scaffold.properties.AgentProperties;
+import org.example.scaffold.properties.CompactionProperties;
 import org.example.scaffold.runtime.contract.AgentBuilderExtension;
 import org.example.scaffold.runtime.contract.AgentCommand;
 import org.example.scaffold.runtime.contract.MiddlewareExtension;
 import org.example.scaffold.runtime.contract.ToolExtension;
 import org.example.scaffold.workspace.WorkspaceInitializer;
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.annotation.AnnotationAwareOrderComparator;
+import org.springframework.web.reactive.function.client.WebClient;
 
 /**
  * Agent 工厂：把 AgentScope 2.0.5 的 Builder 基线配置收敛到一处，并通过 Extension 扩展。
@@ -53,6 +66,16 @@ public class AgentFactory {
     private final List<AgentBuilderExtension> builderExtensions;
     private final Path workspace;
     private volatile boolean workspaceReady;
+    /** 管理后台运行时覆盖（可选）；为空表示全部使用配置文件默认值。 */
+    private volatile AdminConfigService adminConfigService;
+    /** 管理后台自定义工具与技能（可选）；为空表示不加载数据库自定义资源。 */
+    private volatile CustomRegistryService customRegistryService;
+    /** 自定义 HTTP 工具使用的 WebClient 构建器（可选）。 */
+    private volatile WebClient.Builder webClientBuilder;
+    /** 压缩配置原始属性（可选），用于在管理后台覆盖时派生新的压缩配置。 */
+    private volatile CompactionProperties compactionProperties;
+    /** 覆盖后的压缩配置缓存，键为「触发条数:保留条数」。 */
+    private volatile Map<String, CompactionConfiguration> overrideCompactionCache = Map.of();
 
     /**
      * 创建 Agent 工厂。
@@ -87,6 +110,40 @@ public class AgentFactory {
     }
 
     /**
+     * 注入管理后台运行时覆盖服务（可选）。
+     *
+     * <p>覆盖项在每次 {@link #create(AgentCommand)} 时读取，因此管理页保存后下一次 run 即生效。
+     *
+     * @param adminConfigService 管理后台配置服务，可为空
+     */
+    public void setAdminConfigService(AdminConfigService adminConfigService) {
+        this.adminConfigService = adminConfigService;
+    }
+
+    /**
+     * 注入管理后台自定义工具与技能服务（可选）。
+     *
+     * <p>自定义资源在每次 {@link #create(AgentCommand)} 时读取，因此管理页保存后下一次 run 即生效。
+     *
+     * @param customRegistryService 自定义资源服务，可为空
+     * @param webClientBuilder      自定义 HTTP 工具使用的 WebClient 构建器，可为空
+     */
+    public void setCustomRegistry(
+            CustomRegistryService customRegistryService, WebClient.Builder webClientBuilder) {
+        this.customRegistryService = customRegistryService;
+        this.webClientBuilder = webClientBuilder;
+    }
+
+    /**
+     * 注入压缩配置原始属性（可选）：管理后台覆盖触发 / 保留条数时据此派生新的压缩配置。
+     *
+     * @param compactionProperties 压缩配置属性
+     */
+    public void setCompactionProperties(CompactionProperties compactionProperties) {
+        this.compactionProperties = compactionProperties;
+    }
+
+    /**
      * 创建一次执行所需的独立 Agent。
      *
      * <p>该方法不做会话并发控制；同一会话/同一 run 的互斥由 {@code DefaultAgentRuntime} 负责。
@@ -98,16 +155,13 @@ public class AgentFactory {
         ensureWorkspace();
 
         // 每个 Agent 使用独立 Toolkit，避免工具注册互相污染。
-        Toolkit toolkit = new Toolkit();
-        for (ToolExtension extension : toolExtensions) {
-            extension.register(toolkit);
-        }
+        Toolkit toolkit = buildToolkit();
 
         HarnessAgent.Builder builder = HarnessAgent.builder()
                 .name(properties.getName())
                 .agentId(properties.getAgentId())
                 .description(properties.getDescription())
-                .sysPrompt(properties.getSystemPrompt())
+                .sysPrompt(resolveSystemPrompt())
                 .model(agentModel)
                 .maxIters(properties.getMaxIters())
                 .toolkit(toolkit)
@@ -144,14 +198,105 @@ public class AgentFactory {
         return builder.build();
     }
 
-    /** 应用上下文压缩与超大工具结果落盘配置（阈值来自 demo.agent.compaction.*）。 */
+    /** 应用上下文压缩与超大工具结果落盘配置（阈值来自 demo.agent.compaction.*，可被管理后台覆盖）。 */
     private void applyCompaction(HarnessAgent.Builder builder) {
-        if (!properties.isCompactionEnabled()) {
+        if (!resolveCompactionEnabled()) {
             return;
         }
-        builder.compaction(compactionConfiguration.compactionConfig())
+        CompactionConfiguration configuration = resolveCompactionConfiguration();
+        builder.compaction(configuration.compactionConfig())
                 // 超大工具结果落盘到工作区，只向模型回填预览。
-                .toolResultEviction(compactionConfiguration.toolResultEvictionConfig());
+                .toolResultEviction(configuration.toolResultEvictionConfig());
+    }
+
+    /** 压缩开关：管理后台覆盖优先，否则用配置文件。 */
+    private boolean resolveCompactionEnabled() {
+        AdminConfigService admin = adminConfigService;
+        return admin == null
+                ? properties.isCompactionEnabled()
+                : admin.compactionEnabled().orElse(properties.isCompactionEnabled());
+    }
+
+    /** 管理后台覆盖了触发 / 保留条数时按覆盖值构建压缩配置，并按参数缓存避免每次 run 重建。 */
+    private CompactionConfiguration resolveCompactionConfiguration() {
+        AdminConfigService admin = adminConfigService;
+        CompactionProperties base = compactionProperties;
+        if (admin == null || base == null) {
+            return compactionConfiguration;
+        }
+        Optional<Integer> trigger = admin.compactionTriggerMessages();
+        Optional<Integer> keep = admin.compactionKeepMessages();
+        if (trigger.isEmpty() && keep.isEmpty()) {
+            return compactionConfiguration;
+        }
+        String cacheKey = trigger.orElse(null) + ":" + keep.orElse(null);
+        CompactionConfiguration cached = overrideCompactionCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        CompactionProperties derived = new CompactionProperties();
+        BeanUtils.copyProperties(base, derived);
+        trigger.ifPresent(derived::setTriggerMessages);
+        keep.ifPresent(derived::setKeepMessages);
+        CompactionConfiguration configuration = new CompactionConfiguration(derived);
+        Map<String, CompactionConfiguration> next = new HashMap<>(overrideCompactionCache);
+        next.put(cacheKey, configuration);
+        overrideCompactionCache = Map.copyOf(next);
+        return configuration;
+    }
+
+    /** 系统提示词：管理后台覆盖优先，否则用配置文件。 */
+    private String resolveSystemPrompt() {
+        AdminConfigService admin = adminConfigService;
+        return admin == null
+                ? properties.getSystemPrompt()
+                : admin.systemPrompt().orElse(properties.getSystemPrompt());
+    }
+
+    /**
+     * 构建本次 Agent 独占的工具集。
+     *
+     * <p>工具来源有两处：项目内置的 {@link ToolExtension}，以及管理页保存在数据库中的自定义 HTTP 工具；
+     * 管理后台「工具设置」中被禁用的工具按名称剔除。数据库工具每次 run 重新读取，保存后下一次 run 即生效。
+     */
+    private Toolkit buildToolkit() {
+        AdminConfigService admin = adminConfigService;
+        Set<String> disabled = admin == null ? Set.of() : admin.disabledTools();
+        Toolkit all = new Toolkit();
+        for (ToolExtension extension : toolExtensions) {
+            extension.register(all);
+        }
+        registerCustomTools(all);
+        if (disabled.isEmpty()) {
+            return all;
+        }
+        Toolkit toolkit = new Toolkit();
+        for (String name : all.getToolNames()) {
+            if (disabled.contains(name)) {
+                continue;
+            }
+            AgentTool tool = all.getTool(name);
+            if (tool != null) {
+                toolkit.registerAgentTool(tool);
+            }
+        }
+        return toolkit;
+    }
+
+    /** 把数据库中已启用的自定义 HTTP 工具注册进工具集；单条失败不影响其它工具。 */
+    private void registerCustomTools(Toolkit toolkit) {
+        CustomRegistryService custom = customRegistryService;
+        if (custom == null || webClientBuilder == null) {
+            return;
+        }
+        for (CustomToolDefinition definition : custom.enabledTools()) {
+            try {
+                toolkit.registerAgentTool(new HttpAgentTool(definition, webClientBuilder.build()));
+            } catch (RuntimeException e) {
+                log.warn("[tool] 自定义工具注册失败，已跳过：name={}，error={}",
+                        definition.name(), e.getClass().getSimpleName());
+            }
+        }
     }
 
     /** 应用长期记忆配置。 */
@@ -172,16 +317,38 @@ public class AgentFactory {
                 .build());
     }
 
-    /** 应用技能仓库配置（工作区 skills/ 由 Harness 自动发现）。 */
+    /** 应用技能仓库配置（内置 classpath 技能 + 管理页数据库技能；管理后台可按名称取消挂载）。 */
     private void applySkills(HarnessAgent.Builder builder) {
         if (!properties.isSkillsEnabled()) {
             return;
         }
         try {
-            builder.skillRepository(new ClasspathSkillRepository("skills"));
+            ClasspathSkillRepository repository = new ClasspathSkillRepository("skills");
+            AdminConfigService admin = adminConfigService;
+            Set<String> disabled = admin == null ? Set.of() : admin.disabledSkills();
+            AgentSkillRepository delegate = withDatabaseSkills(repository);
+            builder.skillRepository(disabled.isEmpty()
+                    ? delegate
+                    : new FilteredAgentSkillRepository(delegate, disabled));
         } catch (IOException e) {
             throw new IllegalStateException("加载 classpath 技能仓库失败", e);
         }
+    }
+
+    /** 存在已启用的数据库技能时，合并成「内置 + 数据库」仓库（同名以数据库版本为准）。 */
+    private AgentSkillRepository withDatabaseSkills(AgentSkillRepository repository) {
+        CustomRegistryService custom = customRegistryService;
+        if (custom == null) {
+            return repository;
+        }
+        List<AgentSkill> databaseSkills = custom.enabledSkills().stream()
+                .map(CustomRegistryService::toAgentSkill)
+                .toList();
+        if (databaseSkills.isEmpty()) {
+            return repository;
+        }
+        log.debug("[skill] 合并数据库自定义技能：count={}", databaseSkills.size());
+        return new DatabaseAwareSkillRepository(repository, databaseSkills);
     }
 
     /** 应用计划模式与任务清单配置。 */

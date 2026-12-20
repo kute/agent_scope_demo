@@ -16,11 +16,15 @@ import io.agentscope.core.event.AgentStartEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.harness.agent.HarnessAgent;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.example.scaffold.runtime.contract.AgentAttachment;
 import org.example.scaffold.runtime.contract.AgentCommand;
 import org.example.scaffold.runtime.contract.AgentRuntimeEvent;
 import org.junit.jupiter.api.BeforeEach;
@@ -76,6 +80,35 @@ class DefaultAgentRuntimeTest {
 
         verify(agent).close();
         assertFalse(runtime.isRunning("run-1"));
+    }
+
+    @Test
+    void shouldDrainMultipleTraceEventsBeforeSdkEvent() {
+        // 回归：一次 SDK 事件前可能排出多条侧通道追踪事件，展开时必须逐条发出且保持顺序，
+        // 不能因为单值 sink 限制而抛 "Cannot emit more than one data"。
+        ReActTraceCollector collector = new ReActTraceCollector();
+        DefaultAgentRuntime tracedRuntime =
+                new DefaultAgentRuntime(agentFactory, new AgentEventMapper(), collector);
+        AgentCommand command = new AgentCommand("run-3", "s-3", "u-1", "hi", null);
+        when(agentFactory.create(command)).thenReturn(agent);
+        TextBlockDeltaEvent onlyDelta = delta("好");
+        when(agent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(onlyDelta));
+
+        collector.publish("run-3", new AgentRuntimeEvent.Prompt("run-3", "system_prompt", "系统提示词"));
+        collector.publish("run-3", new AgentRuntimeEvent.Context("run-3", 1, List.of(), List.of("now")));
+
+        List<AgentRuntimeEvent> events = tracedRuntime.stream(command).collectList().block();
+
+        // SDK 未发 AgentEndEvent，因此末尾还会补一条合成终态事件。
+        assertTrue(events != null && events.size() == 4);
+        assertInstanceOf(AgentRuntimeEvent.Prompt.class, events.get(0));
+        assertInstanceOf(AgentRuntimeEvent.Context.class, events.get(1));
+        assertInstanceOf(AgentRuntimeEvent.Content.class, events.get(2));
+        assertInstanceOf(AgentRuntimeEvent.End.class, events.get(3));
+        // 追踪事件在终态前必须已排空，且 run 结束后侧通道被清理。
+        assertTrue(collector.drain("run-3").isEmpty());
+        verify(agent).close();
     }
 
     @Test
@@ -172,6 +205,36 @@ class DefaultAgentRuntimeTest {
         AgentRuntimeEvent.Error error = assertInstanceOf(AgentRuntimeEvent.Error.class, events.get(0));
         assertEquals("RUNTIME_INIT_FAILED", error.code());
         assertFalse(runtime.isRunning("run-1"));
+    }
+
+    @Test
+    void shouldBuildPlainTextInputWhenNoAttachments() {
+        Msg input = DefaultAgentRuntime.buildInputMessage(
+                new AgentCommand("run-9", "s-9", "u-1", "你好", null));
+
+        assertEquals(1, input.getContent().size());
+        assertInstanceOf(TextBlock.class, input.getContent().get(0));
+    }
+
+    @Test
+    void shouldBuildMultimodalInputWithImageAndText() {
+        AgentCommand command = new AgentCommand(
+                "run-10",
+                "s-10",
+                "u-1",
+                "（附件）",
+                null,
+                List.of(
+                        new AgentAttachment("a.png", "image/png", "AQID", null),
+                        new AgentAttachment("b.md", "text/markdown", null, "【附件：b.md】\n内容")));
+
+        Msg input = DefaultAgentRuntime.buildInputMessage(command);
+        List<ContentBlock> blocks = input.getContent();
+
+        assertEquals(3, blocks.size());
+        assertInstanceOf(TextBlock.class, blocks.get(0));
+        assertInstanceOf(ImageBlock.class, blocks.get(1));
+        assertInstanceOf(TextBlock.class, blocks.get(2));
     }
 
     private static TextBlockDeltaEvent delta(String text) {

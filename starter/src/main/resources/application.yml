@@ -5,8 +5,11 @@
 #   本地敏感配置（模型 api-key / base-url 等）放在 application-local.yml 中（已加入 .gitignore，不提交）
 #   也可通过环境变量配置：export DEMO_MODEL_API_KEY=sk-xxxx
 #   mvn -q -pl starter spring-boot:run
-#   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--chat
-#   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.agent.sandbox-enabled=true
+#
+# 命令行演示（AgentDemoRunner）默认关闭，需要时显式开启 demo.runner.enabled=true：
+#   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.runner.enabled=true
+#   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments="--demo.runner.enabled=true --chat"
+#   mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments="--demo.runner.enabled=true --demo.agent.sandbox-enabled=true"
 #
 # 脚手架属性由 org.example.scaffold.properties.AgentProperties 绑定并校验；
 # 脚手架层属性（agentscope.state.* / agentscope.model.crypto.*）分别由 AgentStateProperties、ModelCryptoProperties 绑定。
@@ -18,6 +21,13 @@ server:
 spring:
   application:
     name: agent-score-demo
+  # ===== 附件上传（WebFlux multipart）=====
+  # 超过 max-in-memory-size 的分片会落到临时目录；max-disk-usage-per-part 需大于
+  # demo.attachment.max-file-size，否则大文件会在框架层被提前拒绝。
+  webflux:
+    multipart:
+      max-in-memory-size: 1MB
+      max-disk-usage-per-part: 16MB
   profiles:
     # 默认激活 local profile，加载本地 application-local.yml（该文件不入库，缺失时使用下面的默认配置）
     active: ${SPRING_PROFILES_ACTIVE:local}
@@ -63,6 +73,13 @@ spring:
       auto-offset-reset: earliest
 
 demo:
+  # ===== 演示运行器开关（AgentDemoRunner / DemoAgentConfiguration）=====
+  # 默认关闭：脚手架以服务形态运行时，启动后不自动执行任何演示，也不创建长驻演示 Agent。
+  # 需要跑命令行演示（组件概览 / 引导式演示 / --chat 交互对话 / Channel 演示）时显式开启：
+  #   --demo.runner.enabled=true 或环境变量 DEMO_RUNNER_ENABLED=true
+  runner:
+    enabled: ${DEMO_RUNNER_ENABLED:false}
+
   # ===== 模型兜底配置（由 ModelProperties 绑定，前缀 demo.model）=====
   # 生效优先级：数据库 agentscope_model_config 启用配置（字段为空时继承本段） > 本段配置。
   # 数据库无启用配置或字段为空时，回退到以下 Spring 属性：
@@ -164,6 +181,34 @@ demo:
       - /chat.html
       - /chat.css
       - /chat.js
+      # 管理后台静态资源：页面加载时无法携带 API Key；后台数据接口由管理后台令牌单独保护。
+      - /admin
+      - /admin/
+      - /admin.html
+      - /admin.css
+      - /admin.js
+
+  # ===== 管理后台（AdminProperties，前缀 demo.admin）=====
+  # 密码为空时管理后台整体不可用（/api/admin/** 返回 403）；只通过环境变量或本地忽略配置注入。
+  admin:
+    password: ${DEMO_ADMIN_PASSWORD:}
+    token-ttl: 8h
+    # 审计日志页面读取的日志文件（由 log4j2 FILE appender 写入）
+    audit-log-file: logs/agent.log
+    audit-max-lines: 500
+
+  # ===== 聊天附件（AttachmentProperties，前缀 demo.attachment）=====
+  # 存储策略可替换：当前内置 local（本地文件系统固定目录）；后续新增策略只需注册 AttachmentStorage Bean
+  # 并把 storage 指向新策略名，上传/预览/run 解析等调用方无需改动。
+  attachment:
+    enabled: ${DEMO_ATTACHMENT_ENABLED:true}
+    storage: ${DEMO_ATTACHMENT_STORAGE:local}
+    # 本地策略根目录（相对路径按进程工作目录解析），按 {yyyy-MM-dd}/{attachmentId}{ext} 落盘
+    local-dir: ${DEMO_ATTACHMENT_LOCAL_DIR:.agentscope/uploads}
+    max-file-size: ${DEMO_ATTACHMENT_MAX_FILE_SIZE:10MB}
+    max-files-per-message: ${DEMO_ATTACHMENT_MAX_FILES_PER_MESSAGE:6}
+    # 文本类附件内联进模型输入时的最大字符数，超出截断
+    inline-text-max-chars: ${DEMO_ATTACHMENT_INLINE_TEXT_MAX_CHARS:20000}
 
   # ===== 长任务 Run / Worker / SSE（RunProperties，前缀 demo.run）=====
   # 默认实现使用 Kafka 命令队列与事件日志；单测/本地内存模式可覆盖 queue/event-log=memory。

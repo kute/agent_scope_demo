@@ -38,10 +38,18 @@ mvn -pl starter test
 mkdir -p .agentscope
 sqlite3 .agentscope/agentscope.db < starter/src/main/resources/db/schema-sqlite.sql
 
-# 启动演示（默认引导式；--chat 为交互对话）
+# 启动服务（默认不执行任何演示）；演示需显式开启 demo.runner.enabled
 mvn -q -pl starter spring-boot:run
-mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--chat
+mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments="--demo.runner.enabled=true --chat"
+
+# 多 JDK 环境：Maven 自身必须跑在 JDK 17+ 上，脚本内已固定切到 JDK 17
+scripts/dev-up.sh
 ```
+
+Maven 自身必须运行在 **JDK 17+**（不只是编译目标）：终端 `JAVA_HOME` 若指向 JDK 8，加载
+`spring-boot-maven-plugin:3.1.12` 会直接抛 `UnsupportedClassVersionError`（class file version 61.0，
+运行时只识别到 52.0）。多 JDK 机器上用 `scripts/dev-up.sh`（内部 `export JAVA_HOME=$(/usr/libexec/java_home -v 17)`），
+或手动加前缀 `JAVA_HOME=$(/usr/libexec/java_home -v 17)`。
 
 ## 编码约定
 

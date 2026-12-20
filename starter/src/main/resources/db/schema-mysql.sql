@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS agentscope_permission_state (
   session_id      VARCHAR(191) NOT NULL,
   mode            VARCHAR(32)  NOT NULL,
   permission_data LONGTEXT     NOT NULL,
+  chat_level      VARCHAR(16)  NULL,
   updated_at      BIGINT       NOT NULL,
   PRIMARY KEY (user_id, session_id)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -108,4 +109,64 @@ CREATE TABLE IF NOT EXISTS conversation_message (
   PRIMARY KEY (message_id),
   KEY idx_conversation_message_session_created (session_id, created_at),
   KEY idx_conversation_message_run (run_id)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 表 6：管理后台配置表（MySQL 兼容脚本）
+-- 保存系统提示词、压缩策略、工具与技能启停等运行时覆盖项；值统一为字符串。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_admin_config (
+  config_key    VARCHAR(64)  NOT NULL,
+  config_value  LONGTEXT     NOT NULL,
+  updated_at    BIGINT       NOT NULL,
+  PRIMARY KEY (config_key)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 表 7：管理后台自定义工具表（MySQL 兼容脚本）
+-- 保存管理页新增的 HTTP 型工具：名称、描述、入参 JSON Schema、请求方法、URL 模板、
+-- 静态请求头与超时；enabled=0 表示暂不挂载。名称不得与项目内置工具重名。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_custom_tool (
+  tool_name       VARCHAR(64)   NOT NULL,
+  description     VARCHAR(1024) NOT NULL,
+  parameters_json LONGTEXT      NOT NULL,
+  http_method     VARCHAR(8)    NOT NULL DEFAULT 'GET',
+  url_template    VARCHAR(1024) NOT NULL,
+  headers_json    LONGTEXT               DEFAULT NULL,
+  timeout_ms      INT           NOT NULL DEFAULT 10000,
+  enabled         TINYINT(1)    NOT NULL DEFAULT 1,
+  updated_at      BIGINT        NOT NULL,
+  PRIMARY KEY (tool_name)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 表 8：管理后台自定义技能表（MySQL 兼容脚本）
+-- 保存管理页新增的技能：名称、描述与 Markdown 正文；与内置技能同名时以数据库版本覆盖。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_custom_skill (
+  skill_name  VARCHAR(64)   NOT NULL,
+  description VARCHAR(1024) NOT NULL,
+  content     LONGTEXT      NOT NULL,
+  enabled     TINYINT(1)    NOT NULL DEFAULT 1,
+  updated_at  BIGINT        NOT NULL,
+  PRIMARY KEY (skill_name)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 表 9：聊天附件元数据表（MySQL 兼容脚本）
+-- 只保存元数据与存储定位键，不保存字节；字节由 AttachmentStorage 策略负责。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_attachment (
+  attachment_id VARCHAR(64)   NOT NULL,
+  user_id       VARCHAR(191)  NOT NULL,
+  session_id    VARCHAR(191)           DEFAULT NULL,
+  original_name VARCHAR(255)  NOT NULL,
+  media_type    VARCHAR(128)  NOT NULL,
+  size          BIGINT        NOT NULL,
+  strategy      VARCHAR(32)   NOT NULL,
+  storage_key   VARCHAR(512)  NOT NULL,
+  created_at    BIGINT        NOT NULL,
+  PRIMARY KEY (attachment_id),
+  KEY idx_attachment_user (user_id, created_at)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

@@ -11,13 +11,16 @@ import org.example.scaffold.chat.event.RunEvent;
 import org.example.scaffold.chat.run.ChatRunService;
 import org.example.scaffold.chat.sse.RunSseService;
 import org.example.scaffold.controller.chat.dto.CancelRunResponse;
+import org.example.scaffold.controller.chat.dto.ConfirmDecisionRequest;
 import org.example.scaffold.controller.chat.dto.CreateRunRequest;
 import org.example.scaffold.controller.chat.dto.MessageItemResponse;
 import org.example.scaffold.controller.chat.dto.MessagePageResponse;
+import org.example.scaffold.controller.chat.dto.PendingConfirmationsResponse;
 import org.example.scaffold.controller.chat.dto.RunCreatedResponse;
 import org.example.scaffold.controller.chat.dto.RunResponse;
 import org.example.scaffold.observability.TraceFilter;
 import org.example.scaffold.properties.RunProperties;
+import org.example.scaffold.runtime.contract.AgentConfirmation;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -107,7 +110,9 @@ public class ChatRunController {
                             request.sessionId(),
                             request.input(),
                             request.idempotencyKey(),
-                            traceId);
+                            traceId,
+                            request.attachmentIds(),
+                            toConfirmations(request.confirmations()));
                     log.info("[run] HTTP 创建完成：runId={}，sessionId={}，created={}，status={}，traceId={}",
                             outcome.run().runId(),
                             outcome.run().sessionId(),
@@ -181,11 +186,31 @@ public class ChatRunController {
                 });
     }
 
+    /** 查询会话中等待人工确认的工具调用（页面刷新后还原确认卡片）。 */
+    @GetMapping("/sessions/{sessionId}/pending-confirmations")
+    public Mono<PendingConfirmationsResponse> pendingConfirmations(
+            @PathVariable String sessionId, ServerWebExchange exchange) {
+        String userId = currentUserId(exchange);
+        return blocking(() -> new PendingConfirmationsResponse(
+                sessionId, chatRunService.listPendingConfirmations(userId, sessionId)));
+    }
+
     /** 读取当前请求用户标识：鉴权开启时取认证身份，关闭时使用配置的本地默认用户。 */
     private String currentUserId(ServerWebExchange exchange) {
         return AuthWebFilter.identity(exchange)
                 .map(RequestIdentity::userId)
                 .orElseGet(runProperties::getDefaultUserId);
+    }
+
+    /** 把请求体中的确认决定转换为运行时契约；空列表保持为空。 */
+    private static List<AgentConfirmation> toConfirmations(List<ConfirmDecisionRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            return List.of();
+        }
+        return requests.stream()
+                .map(item -> new AgentConfirmation(
+                        item.toolCallId(), Boolean.TRUE.equals(item.confirmed()), item.reason()))
+                .toList();
     }
 
     /** 解析分页大小参数：缺省 20，非整数返回 400，范围由业务服务校验。 */

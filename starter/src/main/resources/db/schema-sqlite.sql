@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS agentscope_permission_state (
   session_id      VARCHAR(191) NOT NULL,
   mode            VARCHAR(32)  NOT NULL,
   permission_data TEXT         NOT NULL,
+  chat_level      VARCHAR(16)  NULL,
   updated_at      BIGINT       NOT NULL,
   PRIMARY KEY (user_id, session_id)
 );
@@ -124,3 +125,61 @@ CREATE INDEX IF NOT EXISTS idx_conversation_message_session_created
 
 CREATE INDEX IF NOT EXISTS idx_conversation_message_run
   ON conversation_message (run_id);
+
+-- ---------------------------------------------------------------------------
+-- 表 6：管理后台配置表（AdminConfigStore 读写）
+-- 保存系统提示词、压缩策略、工具与技能启停等运行时覆盖项；值统一为字符串。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_admin_config (
+  config_key    VARCHAR(64) NOT NULL PRIMARY KEY,
+  config_value  TEXT        NOT NULL,
+  updated_at    BIGINT      NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- 表 7：管理后台自定义工具表（CustomRegistryStore 读写）
+-- 保存管理页新增的 HTTP 型工具：名称、描述、入参 JSON Schema、请求方法、URL 模板、
+-- 静态请求头与超时；enabled=0 表示暂不挂载。名称不得与项目内置工具重名。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_custom_tool (
+  tool_name       VARCHAR(64)   NOT NULL PRIMARY KEY,
+  description     VARCHAR(1024) NOT NULL,
+  parameters_json TEXT          NOT NULL,
+  http_method     VARCHAR(8)    NOT NULL DEFAULT 'GET',
+  url_template    VARCHAR(1024) NOT NULL,
+  headers_json    TEXT                   DEFAULT NULL,
+  timeout_ms      INT           NOT NULL DEFAULT 10000,
+  enabled         INT           NOT NULL DEFAULT 1,
+  updated_at      BIGINT        NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- 表 8：管理后台自定义技能表（CustomRegistryStore 读写）
+-- 保存管理页新增的技能：名称、描述与 Markdown 正文；与内置技能同名时以数据库版本覆盖。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_custom_skill (
+  skill_name  VARCHAR(64)   NOT NULL PRIMARY KEY,
+  description VARCHAR(1024) NOT NULL,
+  content     TEXT          NOT NULL,
+  enabled     INT           NOT NULL DEFAULT 1,
+  updated_at  BIGINT        NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- 表 9：聊天附件元数据表（AttachmentStore 读写）
+-- 只保存元数据与存储定位键，不保存字节；字节由 AttachmentStorage 策略负责
+-- （当前内置 local 策略：{baseDir}/{yyyy-MM-dd}/{attachmentId}{ext}）。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agentscope_attachment (
+  attachment_id VARCHAR(64)   NOT NULL PRIMARY KEY,
+  user_id       VARCHAR(191)  NOT NULL,
+  session_id    VARCHAR(191)           DEFAULT NULL,
+  original_name VARCHAR(255)  NOT NULL,
+  media_type    VARCHAR(128)  NOT NULL,
+  size          BIGINT        NOT NULL,
+  strategy      VARCHAR(32)   NOT NULL,
+  storage_key   VARCHAR(512)  NOT NULL,
+  created_at    BIGINT        NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_attachment_user ON agentscope_attachment (user_id, created_at);

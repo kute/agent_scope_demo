@@ -3,8 +3,11 @@ package org.example.scaffold.runtime;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentStateStore;
 import java.util.List;
+import org.example.scaffold.admin.AdminConfigService;
+import org.example.scaffold.admin.CustomRegistryService;
 import org.example.scaffold.component.compaction.CompactionConfiguration;
 import org.example.scaffold.properties.AgentProperties;
+import org.example.scaffold.properties.CompactionProperties;
 import org.example.scaffold.runtime.contract.AgentBuilderExtension;
 import org.example.scaffold.runtime.contract.AgentRuntime;
 import org.example.scaffold.runtime.contract.MiddlewareExtension;
@@ -14,6 +17,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
+import org.springframework.web.reactive.function.client.WebClient;
 
 /**
  * 运行时装配：创建 {@link AgentFactory}、{@link AgentEventMapper} 与 {@link AgentRuntime}。
@@ -47,8 +51,12 @@ public class RuntimeConfiguration {
             ObjectProvider<WorkspaceInitializer> workspaceInitializerProvider,
             List<ToolExtension> toolExtensions,
             List<MiddlewareExtension> middlewareExtensions,
-            List<AgentBuilderExtension> builderExtensions) {
-        return new AgentFactory(
+            List<AgentBuilderExtension> builderExtensions,
+            ObjectProvider<AdminConfigService> adminConfigProvider,
+            ObjectProvider<CustomRegistryService> customRegistryProvider,
+            ObjectProvider<WebClient.Builder> webClientBuilderProvider,
+            CompactionProperties compactionProperties) {
+        AgentFactory factory = new AgentFactory(
                 properties,
                 compactionConfiguration,
                 agentModel,
@@ -57,6 +65,13 @@ public class RuntimeConfiguration {
                 toolExtensions,
                 middlewareExtensions,
                 builderExtensions);
+        // 管理后台覆盖项（系统提示词 / 压缩策略 / 工具与技能启停）在每次创建 Agent 时读取。
+        factory.setAdminConfigService(adminConfigProvider.getIfAvailable());
+        factory.setCompactionProperties(compactionProperties);
+        // 管理后台自定义工具与技能（数据库）同样在每次创建 Agent 时读取。
+        factory.setCustomRegistry(
+                customRegistryProvider.getIfAvailable(), webClientBuilderProvider.getIfAvailable());
+        return factory;
     }
 
     /**
@@ -70,14 +85,42 @@ public class RuntimeConfiguration {
     }
 
     /**
+     * 创建 ReAct 过程追踪侧通道收集器：追踪中间件写入、运行时排出，两者必须共用同一实例。
+     *
+     * @return ReActTraceCollector
+     */
+    @Bean
+    public ReActTraceCollector reActTraceCollector() {
+        return new ReActTraceCollector();
+    }
+
+    /**
+     * 创建待确认工具调用查询服务（HITL）。
+     *
+     * @param agentStateStore 状态存储
+     * @return 待确认查询服务
+     */
+    @Bean
+    public PendingConfirmationService pendingConfirmationService(AgentStateStore agentStateStore) {
+        return new PendingConfirmationService(agentStateStore);
+    }
+
+    /**
      * 创建默认运行时门面。
      *
-     * @param agentFactory     Agent 工厂
-     * @param agentEventMapper 事件映射器
+     * @param agentFactory               Agent 工厂
+     * @param agentEventMapper           事件映射器
+     * @param traceCollector             ReAct 追踪收集器
+     * @param pendingConfirmationService 待确认工具调用查询服务
      * @return AgentRuntime
      */
     @Bean
-    public AgentRuntime agentRuntime(AgentFactory agentFactory, AgentEventMapper agentEventMapper) {
-        return new DefaultAgentRuntime(agentFactory, agentEventMapper);
+    public AgentRuntime agentRuntime(
+            AgentFactory agentFactory,
+            AgentEventMapper agentEventMapper,
+            ReActTraceCollector traceCollector,
+            PendingConfirmationService pendingConfirmationService) {
+        return new DefaultAgentRuntime(
+                agentFactory, agentEventMapper, traceCollector, pendingConfirmationService);
     }
 }

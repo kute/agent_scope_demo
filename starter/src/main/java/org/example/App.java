@@ -25,7 +25,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
  *       其中 HarnessAgent 在容器关闭时自动调用 {@code close()}。</li>
  * </ul>
  *
- * <p>启动后由 {@code AgentDemoRunner}（{@code ApplicationRunner}）执行演示或交互对话。
+ * <p>启动后默认<b>不</b>执行任何演示：命令行演示运行器 {@code AgentDemoRunner} 与演示用长驻 Agent
+ * 仅在 {@code demo.runner.enabled=true} 时注册；关闭时应用只提供 HTTP API、聊天页面与 Worker 执行链路。
  */
 @SpringBootApplication
 @EnableConfigurationProperties({

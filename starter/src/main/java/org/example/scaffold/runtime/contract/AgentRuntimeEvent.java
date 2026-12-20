@@ -1,5 +1,7 @@
 package org.example.scaffold.runtime.contract;
 
+import java.util.List;
+
 /**
  * 稳定的运行时事件：屏蔽 AgentScope SDK 事件类，供 Worker、SSE 与审计层消费。
  *
@@ -13,6 +15,12 @@ public sealed interface AgentRuntimeEvent
                 AgentRuntimeEvent.Content,
                 AgentRuntimeEvent.ToolStart,
                 AgentRuntimeEvent.ToolEnd,
+                AgentRuntimeEvent.Prompt,
+                AgentRuntimeEvent.Context,
+                AgentRuntimeEvent.ToolArgs,
+                AgentRuntimeEvent.ToolResult,
+                AgentRuntimeEvent.Usage,
+                AgentRuntimeEvent.ConfirmRequired,
                 AgentRuntimeEvent.End,
                 AgentRuntimeEvent.Error {
 
@@ -26,6 +34,18 @@ public sealed interface AgentRuntimeEvent
         CONTENT,
         TOOL_START,
         TOOL_END,
+        /** 提示词注入（系统提示词、运行时 hint）。 */
+        PROMPT,
+        /** 一次模型调用前注入的上下文消息与工具清单。 */
+        CONTEXT,
+        /** 工具入参增量。 */
+        TOOL_ARGS,
+        /** 工具结果增量。 */
+        TOOL_RESULT,
+        /** 单次模型调用的 token 用量。 */
+        USAGE,
+        /** 工具调用等待人工确认（HITL 暂停）。 */
+        CONFIRM_REQUIRED,
         END,
         ERROR
     }
@@ -116,6 +136,125 @@ public sealed interface AgentRuntimeEvent
         @Override
         public Kind kind() {
             return Kind.TOOL_END;
+        }
+    }
+
+    /**
+     * 提示词注入事件：系统提示词或运行时注入的 hint。
+     *
+     * @param runId  运行标识
+     * @param source 注入来源，例如 {@code system_prompt} 或 SDK hint 的来源标识
+     * @param text   注入文本
+     */
+    record Prompt(String runId, String source, String text) implements AgentRuntimeEvent {
+        @Override
+        public Kind kind() {
+            return Kind.PROMPT;
+        }
+    }
+
+    /**
+     * 上下文注入事件：一次模型调用前实际送入模型的消息列表与工具清单。
+     *
+     * @param runId     运行标识
+     * @param callIndex 本次 run 内第几次模型调用，从 1 开始
+     * @param items     注入的消息摘要（系统提示词、历史消息、本轮输入）
+     * @param toolNames 本次调用可用的工具名称
+     */
+    record Context(
+            String runId, int callIndex, List<AgentContextItem> items, List<String> toolNames)
+            implements AgentRuntimeEvent {
+        @Override
+        public Kind kind() {
+            return Kind.CONTEXT;
+        }
+    }
+
+    /**
+     * 工具入参增量事件。
+     *
+     * @param runId      运行标识
+     * @param toolCallId 工具调用标识
+     * @param name       工具名称
+     * @param delta      入参增量文本（通常是 JSON 片段）
+     */
+    record ToolArgs(String runId, String toolCallId, String name, String delta)
+            implements AgentRuntimeEvent {
+        @Override
+        public Kind kind() {
+            return Kind.TOOL_ARGS;
+        }
+    }
+
+    /**
+     * 工具结果增量事件。
+     *
+     * @param runId      运行标识
+     * @param toolCallId 工具调用标识
+     * @param name       工具名称
+     * @param delta      结果增量文本
+     */
+    record ToolResult(String runId, String toolCallId, String name, String delta)
+            implements AgentRuntimeEvent {
+        @Override
+        public Kind kind() {
+            return Kind.TOOL_RESULT;
+        }
+    }
+
+    /**
+     * 单次模型调用的 token 用量事件。
+     *
+     * <p>字段直接对应 SDK {@code ChatUsage}，便于页面按「输入 / 输出 / 缓存 / 推理 / 工具提示」分部分展示；
+     * 累计值由运行时补齐，便于底部状态栏直接展示总量。
+     *
+     * @param runId                   运行标识
+     * @param callIndex               本次 run 内第几次模型调用，从 1 开始
+     * @param inputTokens             输入 token
+     * @param outputTokens            输出 token
+     * @param cachedTokens            命中缓存的输入 token
+     * @param cacheCreationTokens     写入缓存的 token
+     * @param reasoningTokens         推理（思考）token
+     * @param toolUsePromptTokens     工具提示 token
+     * @param totalTokens             本次调用总 token
+     * @param cumulativeInputTokens   本次 run 累计输入 token
+     * @param cumulativeOutputTokens  本次 run 累计输出 token
+     * @param cumulativeTotalTokens   本次 run 累计总 token
+     */
+    record Usage(
+            String runId,
+            int callIndex,
+            int inputTokens,
+            int outputTokens,
+            int cachedTokens,
+            int cacheCreationTokens,
+            int reasoningTokens,
+            int toolUsePromptTokens,
+            int totalTokens,
+            long cumulativeInputTokens,
+            long cumulativeOutputTokens,
+            long cumulativeTotalTokens)
+            implements AgentRuntimeEvent {
+        @Override
+        public Kind kind() {
+            return Kind.USAGE;
+        }
+    }
+
+    /**
+     * 工具调用等待人工确认（HITL 暂停）。
+     *
+     * <p>收到该事件后，本次 run 正常结束；同一会话的下一次调用必须携带对应的确认决定，
+     * 否则 SDK 会直接抛出 {@code IllegalStateException}。
+     *
+     * @param runId   运行标识
+     * @param pending 待确认的工具调用摘要
+     */
+    record ConfirmRequired(String runId, List<AgentPendingToolCall> pending)
+            implements AgentRuntimeEvent {
+        @Override
+        public Kind kind() {
+            return Kind.CONFIRM_REQUIRED;
         }
     }
 

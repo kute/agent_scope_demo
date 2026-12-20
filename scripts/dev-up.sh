@@ -14,6 +14,18 @@ if [[ -f .env ]]; then
   set +a
 fi
 
+# 固定使用 JDK 17：项目要求 JDK 17+（class file version 61），且 Maven 自身也必须跑在 17+ 上，
+# 否则加载 spring-boot-maven-plugin 会抛 UnsupportedClassVersionError
+# （class file version 61.0，this version of the Java Runtime only recognizes class file versions up to 52.0）。
+JAVA_17_HOME="$(/usr/libexec/java_home -v 17 2>/dev/null || true)"
+if [[ -z "$JAVA_17_HOME" ]]; then
+  echo "[dev-up] 未找到 JDK 17，请先安装（项目要求 JDK 17+）" >&2
+  exit 1
+fi
+export JAVA_HOME="$JAVA_17_HOME"
+export PATH="${JAVA_HOME}/bin:${PATH}"
+echo "[dev-up] 使用 JDK 17：${JAVA_HOME}"
+
 echo "[dev-up] 启动 Kafka 并等待健康检查（docker compose up -d --wait）..."
 docker compose up -d --wait
 

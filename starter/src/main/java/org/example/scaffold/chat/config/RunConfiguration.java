@@ -1,5 +1,6 @@
 package org.example.scaffold.chat.config;
 
+import org.example.scaffold.attachment.AttachmentService;
 import org.example.scaffold.chat.event.RunEventLog;
 import org.example.scaffold.chat.event.RunEventPublisher;
 import org.example.scaffold.chat.memory.InMemoryRunEventLog;
@@ -16,6 +17,7 @@ import org.example.scaffold.persistence.message.ConversationMessageStore;
 import org.example.scaffold.persistence.run.AgentRunStore;
 import org.example.scaffold.properties.RetentionProperties;
 import org.example.scaffold.properties.RunProperties;
+import org.example.scaffold.runtime.PendingConfirmationService;
 import org.example.scaffold.runtime.contract.AgentRuntime;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -40,7 +42,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 @EnableConfigurationProperties({RunProperties.class, RetentionProperties.class})
 public class RunConfiguration {
 
-    /** Run 业务服务：创建 / 幂等 / 取消 / 历史消息分页。 */
+    /** Run 业务服务：创建 / 幂等 / 取消 / 历史消息分页 / 待确认工具调用查询。 */
     @Bean
     public ChatRunService chatRunService(
             AgentRunStore runStore,
@@ -49,7 +51,9 @@ public class RunConfiguration {
             RunEventLog eventLog,
             RunProperties properties,
             RunMetrics runMetrics,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            AttachmentService attachmentService,
+            PendingConfirmationService pendingConfirmationService) {
         return new ChatRunService(
                 runStore,
                 messageStore,
@@ -57,7 +61,10 @@ public class RunConfiguration {
                 eventLog,
                 properties,
                 runMetrics,
-                transactionManager);
+                transactionManager,
+                java.time.Clock.systemUTC(),
+                attachmentService,
+                pendingConfirmationService);
     }
 
     /** 租约管理器：续租与 fencing 校验。 */
@@ -98,7 +105,8 @@ public class RunConfiguration {
             RunEventPublisher eventPublisher,
             RunProperties properties,
             RunMetrics runMetrics,
-            RunLeaseManager leaseManager) {
+            RunLeaseManager leaseManager,
+            AttachmentService attachmentService) {
         return new RunWorker(
                 runStore,
                 messageStore,
@@ -107,7 +115,10 @@ public class RunConfiguration {
                 eventPublisher,
                 properties,
                 runMetrics,
-                leaseManager);
+                leaseManager,
+                java.time.Clock.systemUTC(),
+                RunWorker.defaultWorkerId(),
+                attachmentService);
     }
 
     /** 对账器：回收过期租约并重发滞留 QUEUED run 的命令（{@code demo.run.role=all|worker}）。 */

@@ -8,9 +8,22 @@ Agent 装配以 AgentScope 2.0.5 官方文档的 Builder API 为主，Spring 负
 - `org.example.scaffold.*`：脚手架层。Agent 装配（配置绑定、模型、工具、中间件、权限、状态存储、`HarnessAgent`）、数据库持久化、AgentState 裁剪、工作区准备钩子都在这里；其中的工具、中间件是脚手架自带的示例实现，按业务替换即可，不属于演示初始化。
 - `org.example.demo.*`：演示初始化与演示运行内容。只放“为了让示例跑起来而准备的初始化数据/流程”和演示驱动：示例工作区模板复制（`DemoWorkspaceInitializer`）、示例默认权限模板（`DemoPermissionConfiguration` / `DemoPermissionPolicy`）、演示运行器（`AgentDemoRunner`）、Channel 演示（`ChannelDemo`）。生产环境中这些工作区、权限配置应提前准备完备（或由部署流程/配置中心下发），可直接删除本包。
 
+## 文档
+
+| 文档 | 内容 |
+| - | - |
+| [docs/脚手架说明文档.md](docs/脚手架说明文档.md) | 分层分模块的完整架构说明：每个组件的作用、调用链路、解决的问题，附源码讲解与架构图/时序图/状态机图，含数据模型、稳定性与安全设计清单、扩展点一览、生产化建议 |
+| [docs/本地测试与二次开发指南.md](docs/本地测试与二次开发指南.md) | 本地环境准备、数据库初始化、四种启动方式、接口与页面验证、自动化测试与排查手册；二次开发步骤（新增工具/中间件/子 Agent/模型厂商/接口/表、自定义鉴权、替换队列与事件日志、权限与工作区定制）与提交前检查清单 |
+
 ## 运行
 
 要求：**JDK 17+**（AgentScope Java 2.0.5 最低要求）。
+
+> 注意：**Maven 自身也必须运行在 JDK 17+ 上**（不只是编译目标）。若终端 `JAVA_HOME` 指向 JDK 8，
+> 加载 `spring-boot-maven-plugin:3.1.12`（class file version 61）会直接失败：
+> `UnsupportedClassVersionError: ... this version of the Java Runtime only recognizes class file versions up to 52.0`。
+> 多 JDK 环境下用 `scripts/dev-up.sh`（脚本内已固定切到 JDK 17），
+> 或手动指定：`JAVA_HOME=$(/usr/libexec/java_home -v 17) mvn -q -pl starter spring-boot:run`。
 
 ### 0. 外部依赖与数据库初始化（首次启动前必须执行）
 
@@ -36,7 +49,11 @@ sqlite3 .agentscope/agentscope.db < starter/src/main/resources/db/schema-sqlite.
 | `db/schema-sqlite.sql` | SQLite（默认） |
 | `db/schema-mysql.sql` | MySQL / MariaDB |
 
-初始化脚本会创建 `agentscope_sessions`、`agentscope_permission_state`、`agentscope_model_config`、`agent_run`、`conversation_message` 五张表。
+初始化脚本会创建 9 张表：会话状态 `agentscope_sessions`、权限 `agentscope_permission_state`、模型配置 `agentscope_model_config`、run `agent_run`、消息 `conversation_message`，管理后台的 `agentscope_admin_config`（运行时覆盖项）、`agentscope_custom_tool`（自定义 HTTP 工具）、`agentscope_custom_skill`（自定义技能），以及聊天附件元数据 `agentscope_attachment`（字节不入库）。
+
+> 旧库升级：重新执行一次脚本即可补齐管理后台的 3 张表（全部为 `CREATE TABLE IF NOT EXISTS`，可重复执行）。
+> 权限档位列 `agentscope_permission_state.chat_level` 是**新增列**，脚本不会给已存在的表补列，旧库需手动执行一次：
+> `ALTER TABLE agentscope_permission_state ADD COLUMN chat_level VARCHAR(16);`（未补列时应用仍可启动，权限规则照常生效，只是档位不会被记住）。
 
 SQLite 默认文件为 `.agentscope/agentscope.db`（已忽略，不提交）。备份建议使用 SQLite 在线备份命令，避免直接复制正在写入的文件：
 
@@ -205,15 +222,29 @@ modelConfigService.refresh();
 ### 2. 启动
 
 ```bash
-# 引导式自动演示（默认）
+# 服务模式（默认）：只提供 HTTP API、聊天页面与 Worker 执行链路，启动后不执行任何演示
 mvn -q -pl starter spring-boot:run
 
+# 引导式自动演示（需显式开启 demo.runner.enabled）
+mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.runner.enabled=true
+
 # 交互对话模式（支持 /state /plan /perm /clear /exit）
-mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--chat
+mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments="--demo.runner.enabled=true --chat"
 
 # Docker 沙箱模式（需要本机 Docker 可用）
-mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.agent.sandbox-enabled=true
+mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments="--demo.runner.enabled=true --demo.agent.sandbox-enabled=true"
 ```
+
+多 JDK 环境下可改用 `scripts/dev-up.sh`：脚本内已固定切到 JDK 17（`/usr/libexec/java_home -v 17`），
+再 `docker compose up -d --wait` 拉起 Kafka 并校验健康，最后以 `local` profile 启动应用。
+
+```bash
+scripts/dev-up.sh
+```
+
+命令行演示运行器 `AgentDemoRunner`（连同演示用长驻 `HarnessAgent`）由 `demo.runner.enabled` 控制，
+**默认关闭**（`DEMO_RUNNER_ENABLED=false`）：关闭时容器中不注册这两个 Bean，启动后不会自动调用模型；
+开启方式为 `--demo.runner.enabled=true` 或环境变量 `DEMO_RUNNER_ENABLED=true`。
 
 `demo.agent.*` 下任意配置都可以用环境变量或命令行参数覆盖，配置定义见
 `starter/src/main/resources/application.yml` 与 `AgentProperties`。默认激活 `local` profile，
@@ -241,6 +272,12 @@ WebFlux 提供长任务 Run API：`POST` 创建 run 后立即返回 `runId + str
 | `GET` | `/api/chat/sessions` | 会话分页列表（`limit=1..100` 默认 50、`offset` 非负，默认 0），按最近活跃时间倒序 | `200` |
 | `POST` | `/api/chat/sessions` | 分配新会话标识（会话在首次创建 run 时落库） | `201` |
 | `DELETE` | `/api/chat/sessions/{sessionId}` | 删除会话及其消息；不存在或非本人 `404`，仍有活跃 run `409` | `204` |
+| `POST` | `/api/chat/attachments` | 上传附件（multipart，字段名 `file`；可选 `?sessionId=`），返回附件引用 | `201` |
+| `GET` | `/api/chat/attachments/{attachmentId}` | 读取附件字节（图片 inline，用于缩略图与历史展示） | `200` |
+| `DELETE` | `/api/chat/attachments/{attachmentId}` | 删除尚未发送的附件 | `204` |
+| `GET` | `/api/chat/sessions/{sessionId}/pending-confirmations` | 查询会话中等待人工确认（ASK 权限）的工具调用 | `200` |
+| `GET` | `/api/chat/sessions/{sessionId}/permission-level` | 查询会话当前权限档位与全部可选档位 | `200` |
+| `PUT` | `/api/chat/sessions/{sessionId}/permission-level` | 切换会话权限档位（`ask` / `auto` / `full`，会话级持久化，下一次 run 生效） | `200` |
 | `GET` | `/api/me` | 当前用户标识、角色与是否已认证 | `200` |
 | `GET` | `/chat` | 聊天页面入口（`/` 会重定向到 `/chat`） | `200 text/html` |
 
@@ -427,8 +464,23 @@ SSE 需要保持长连接并逐帧下发，部署时需关闭响应缓冲与压�
 
 - 左侧会话列表：分页加载会话（标题取该会话首条用户消息）、搜索过滤、新建对话、删除会话（存在活跃 run 时提示先取消）；
 - 右侧消息流：用户气泡、助手回答（Markdown 渲染）、思考过程折叠面板、工具调用步骤列表（运行中/成功/失败态与耗时）、复制回答;
+- **思考过程（默认折叠）**：展开后可见一次 ReAct 循环的全部注入内容——提示词注入（系统提示词 / 运行时 hint）、
+  每次模型调用的历史消息注入与可用工具清单、工具调用的入参与结果增量;
+- **中断续传**：流式输出期间仍可发送——直接发送则进入队列，当前 run 结束后自动发出；
+  点「中断并发送」则先取消当前 run、等待终态后立即发送新消息;
+- **token 底栏**：页面底部实时显示分部分 token 消耗（输入 / 输出 / 缓存命中 / 缓存写入 / 推理 / 工具提示 / 合计）与模型调用次数，
+  后端同时打印 `[token] 模型调用用量` 与 `[token] run 汇总` 日志;
+- **附件**：支持 **粘贴图片/文件**、**拖拽到对话框**、点「附件」选择文件；上传后在输入框上方以缩略图（图片）或文件卡片展示，可逐个移除；发送后图片直接显示在用户气泡中，历史消息同样带附件。图片以多模态 `ImageBlock` 进入模型输入，文本类附件截断内联，其余类型只给名称/类型/大小说明；
+- **工具确认（HITL）**：权限决策为 ASK 的工具（演示模板里是 `execute` shell 与 `delete_note`）不会直接执行，
+  Agent 暂停并推送 `confirm_required` 事件，页面弹出确认卡片（工具名 + 入参 + 允许 / 拒绝）；
+  决定通过 `POST /api/chat/runs` 的 `confirmations` 提交后恢复执行。刷新或切换会话会按
+  `GET /api/chat/sessions/{sessionId}/pending-confirmations` 还原卡片；待确认期间发普通消息会得到明确的
+  `CONFIRMATION_REQUIRED` 提示而不会崩溃。暂停状态持久化在 `agentscope_sessions`，重启后依然有效；
+- **权限档位**：输入框工具栏的「权限」下拉可在 **默认询问 / 无需询问 / 完全访问** 三档间切换，按会话持久化、下一次 run 生效；
+  「无需询问」保留禁止规则与工具内置安全检查，「完全访问」连禁止规则也放行（工具内置安全检查仍不可绕过）；切换档位不会隐式处理已经待确认的调用；
 - 流式链路：`POST /api/chat/runs` 创建 run 后，用 `fetch` + `ReadableStream` 订阅 `GET /api/chat/runs/{runId}/stream`，
-  消费 `run_started` / `thinking` / `content` / `tool_start` / `tool_end` / `run_completed` / `run_failed` / `run_cancelled` 事件，
+  消费 `run_started` / `thinking` / `content` / `prompt` / `context` / `tool_start` / `tool_args` / `tool_result` /
+  `tool_end` / `usage` / `confirm_required` / `run_completed` / `run_failed` / `run_cancelled` 事件，
   支持「停止生成」（`POST /api/chat/runs/{runId}/cancel`）与断线续流（`Last-Event-ID` 头 + `?lastEventId=` 兜底）;
 - 历史回放：切换会话时用 `GET /api/chat/sessions/{sessionId}/messages` 游标分页加载历史消息;
 - 主题与响应式：支持浅色/深色切换（记忆到 `localStorage`），窄屏自动折叠侧栏。
@@ -437,6 +489,89 @@ SSE 需要保持长连接并逐帧下发，部署时需关闭响应缓冲与压�
 页面发起的 `/api/**` 请求仍按需附加 `X-API-Key`；鉴权关闭时使用 `demo.run.default-user-id` 作为本地默认用户。
 若开启鉴权（`demo.auth.enabled=true`），接口返回 `401` 时页面会弹出「需要身份凭据」对话框，
 填写 API Key（对应 `demo.auth.api-key`）后仅保存在本机浏览器 `localStorage`，随后自动重试。
+
+#### 附件上传与存储策略
+
+附件先上传、再随 run 引用，字节**不入库**：
+
+```bash
+# 上传（multipart，字段名 file）
+curl -X POST http://localhost:8081/api/chat/attachments -F "file=@./screenshot.png;type=image/png"
+# → 201 {"id":"...","name":"screenshot.png","mediaType":"image/png","size":12345,"url":"/api/chat/attachments/..."}
+
+# 创建 run 时携带（可只发附件，input 留空）
+curl -X POST http://localhost:8081/api/chat/runs -H 'Content-Type: application/json' \
+  -d '{"sessionId":"<sid>","input":"请描述这张图片","attachmentIds":["<id>"]}'
+```
+
+配置（`demo.attachment.*`）：
+
+| 配置项 | 默认值 | 说明 |
+| - | - | - |
+| `enabled` | `true` | 是否启用附件上传 |
+| `storage` | `local` | 存储策略名；未匹配到策略时启动即失败 |
+| `local-dir` | `.agentscope/uploads` | 本地策略根目录，按 `{yyyy-MM-dd}/{attachmentId}{ext}` 落盘 |
+| `max-file-size` | `10MB` | 单文件上限，超限返回 400 |
+| `max-files-per-message` | `6` | 单条消息附件数上限，超限返回 400 |
+| `inline-text-max-chars` | `20000` | 文本类附件内联进模型输入的截断长度 |
+
+模型输入映射：图片 → `ImageBlock(Base64)`；文本类（`text/*`、JSON/XML/YAML/CSV…）→ 截断后内联；
+其余类型（PDF、Office、压缩包…）→ 只给名称/类型/大小说明。
+
+**扩展存储策略**：实现 `org.example.scaffold.attachment.AttachmentStorage` 并注册为 Spring Bean，
+再把 `demo.attachment.storage` 指向该策略名即可（对象存储、NAS、加密落盘等），
+上传 / 预览 / run 解析 / 删除等调用方无需改动。
+
+> 鉴权开启时（`demo.auth.enabled=true`），历史消息中的图片通过 `<img src>` 加载、无法携带 `X-API-Key`，
+> 会加载失败；输入区缩略图使用本地 `objectURL`，不受影响。
+
+### 5. 管理后台
+
+入口 <http://localhost:8081/admin>（聊天页面右上角也有入口），源码位于 `starter/src/main/resources/static/admin.*`，
+同样零构建、随应用打包。**必须先配置密码**，否则所有 `/api/admin/**` 返回 `403`：
+
+```bash
+export DEMO_ADMIN_PASSWORD='your-password'      # 或在 application-local.yml 配置 demo.admin.password
+```
+
+登录后签发内存令牌（8 小时有效，应用重启后需重新登录），后续请求带 `X-Admin-Token` 头。
+
+| 模块 | 能力 |
+| - | - |
+| 模型配置 | 查看 / 切换 provider、模型、base-url、API Key（只回显脱敏值），立即热切换 |
+| 系统提示词 | 数据库覆盖系统提示词；「恢复默认」删除覆盖并回退 `demo.agent.system-prompt` |
+| 会话管理 | 跨用户会话列表、删除会话（同时清理消息与 run 记录） |
+| 对话历史 | 查看任意会话的消息（正文解密失败时降级为占位文案） |
+| 用户权限 | 查看与更新权限模式、规则 |
+| 压缩策略 | 上下文压缩开关与触发 / 保留条数 |
+| 技能挂载 | 内置技能按名称启停；**自定义技能**（名称 + 描述 + Markdown 正文）增删改查 |
+| 工具设置 | 内置工具按名称启停；**自定义 HTTP 工具**（方法 / URL 模板 / 请求头 / 入参 Schema / 超时）增删改查 |
+| 审计日志 | 只读 `logs/agent.log` 尾部 N 行，支持关键字过滤 |
+| 指标监控 | JVM 指标 + run 统计 + Micrometer meters |
+
+**生效时机**：所有覆盖项与自定义工具 / 技能都在每次创建 Agent 时从数据库读取，
+因此**保存后下一次 run 即生效**，无需重启；正在执行的 run 不受影响。
+
+**自定义工具安全边界**：固定为「URL 模板渲染 + 一次 HTTP 调用」，不执行任何动态代码；
+URL 仅支持 http/https，工具名不得与内置工具重名，入参 Schema 必须 `type=object`，
+响应超 10000 字符截断，非 2xx / 超时 / 网络异常以错误结果回给模型而不中断 run。
+
+主要接口：
+
+| 方法 | 路径 | 说明 |
+| - | - | - |
+| `POST` | `/api/admin/login` | 密码换令牌（放行） |
+| `GET` | `/api/admin/session` | 是否已配置密码 / 是否已登录（放行） |
+| `POST` | `/api/admin/logout` | 注销令牌 |
+| `GET/PUT/DELETE` | `/api/admin/model/config` | 模型配置查询 / 更新 / 清除 |
+| `POST` | `/api/admin/model/config/refresh` | 外部改库后刷新本节点 |
+| `GET/PUT` | `/api/admin/agent/config` | 系统提示词、压缩策略、内置工具与技能启停 |
+| `GET/POST` | `/api/admin/custom-tools`、`/api/admin/custom-skills` | 自定义工具 / 技能列表与新增 |
+| `PUT/DELETE` | `/api/admin/custom-tools/{name}`、`/api/admin/custom-skills/{name}` | 更新与删除 |
+| `GET/DELETE` | `/api/admin/sessions`、`/api/admin/sessions/{id}`、`/api/admin/sessions/{id}/messages` | 会话与历史 |
+| `GET/PUT` | `/api/admin/permissions` | 权限 |
+| `GET` | `/api/admin/audit/logs?lines=&keyword=` | 审计日志 |
+| `GET` | `/api/admin/metrics` | 指标 |
 
 ## 目录结构
 
@@ -594,6 +729,10 @@ scaffold/
 | `agentscope_model_config` | `JdbcModelConfigStore` | 单条默认模型配置（固定 `id=1`）；空字段继承 `demo.model.*`，`api_key_encrypted` 仅存 `ENC1:` 前缀 AES-256-GCM 密文，`updated_at` 为更新时间戳（epoch 毫秒） |
 | `agent_run` | `JdbcAgentRunStore` | 长任务 run 状态（`QUEUED/RUNNING/COMPLETED/FAILED/CANCELLED`）、租约 `lease_owner/lease_until`、`attempt` fencing、`cancel_requested`、幂等键与用量摘要；`(user_id, idempotency_key)` 与 `(session_id, active_key)` 唯一约束兜底幂等与单会话单活跃 |
 | `conversation_message` | `JdbcConversationMessageStore` | 会话输入/助手消息，`content_encrypted` 仅存 `ENC1:` 密文；按 `(session_id, created_at)` 索引支持游标分页，供保留清理与历史消息接口使用 |
+| `agentscope_admin_config` | `JdbcAdminConfigStore` | 管理后台运行时覆盖项（系统提示词、压缩开关与阈值、禁用工具 / 技能），键值均为字符串；每次创建 Agent 时读取 |
+| `agentscope_custom_tool` | `JdbcCustomRegistryStore` | 管理页新增的自定义 HTTP 工具：描述、入参 JSON Schema、请求方法、URL 模板、静态请求头、超时、启用位 |
+| `agentscope_custom_skill` | `JdbcCustomRegistryStore` | 管理页新增的自定义技能：描述 + Markdown 正文 + 启用位；与内置技能同名时运行期覆盖内置 |
+| `agentscope_attachment` | `JdbcAttachmentStore` | 聊天附件元数据：原始文件名、MIME、大小、存储策略与定位键；字节由 `AttachmentStorage` 策略（当前为本地固定目录）负责 |
 
 `agentscope_sessions` 的表结构必须与所用版本的 `agentscope-extensions-jdbc` 方言保持一致（SQL 文件头部有说明），升级扩展版本时需同步核对。SQLite 默认文件位于 `.agentscope/agentscope.db`，备份与恢复方式见「0.1 数据库初始化与备份」。
 

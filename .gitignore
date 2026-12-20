@@ -50,3 +50,6 @@ application-local.properties
 
 ### 本地检索工具索引 ###
 .codegraph/
+
+### 应用运行日志（log4j2 FILE appender） ###
+logs/

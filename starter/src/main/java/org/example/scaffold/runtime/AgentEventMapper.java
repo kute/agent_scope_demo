@@ -4,11 +4,17 @@ import io.agentscope.core.event.AgentEndEvent;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentStartEvent;
 import io.agentscope.core.event.ExceedMaxItersEvent;
+import io.agentscope.core.event.HintBlockEvent;
+import io.agentscope.core.event.ModelCallEndEvent;
+import io.agentscope.core.event.RequireUserConfirmEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockEndEvent;
+import io.agentscope.core.event.ToolCallDeltaEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.event.ToolResultTextDeltaEvent;
+import io.agentscope.core.model.ChatUsage;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.runtime.contract.AgentCommand;
@@ -60,6 +66,52 @@ public class AgentEventMapper {
             return Optional.of(new AgentRuntimeEvent.ToolStart(
                     runId, toolStart.getToolCallId(), toolStart.getToolCallName()));
         }
+        if (event instanceof ToolCallDeltaEvent toolDelta) {
+            return hasText(toolDelta.getDelta())
+                    ? Optional.of(new AgentRuntimeEvent.ToolArgs(
+                            runId,
+                            toolDelta.getToolCallId(),
+                            toolDelta.getToolCallName(),
+                            toolDelta.getDelta()))
+                    : Optional.empty();
+        }
+        if (event instanceof ToolResultTextDeltaEvent resultDelta) {
+            return hasText(resultDelta.getDelta())
+                    ? Optional.of(new AgentRuntimeEvent.ToolResult(
+                            runId,
+                            resultDelta.getToolCallId(),
+                            resultDelta.getToolCallName(),
+                            resultDelta.getDelta()))
+                    : Optional.empty();
+        }
+        if (event instanceof HintBlockEvent hint) {
+            return hasText(hint.getHint())
+                    ? Optional.of(new AgentRuntimeEvent.Prompt(
+                            runId,
+                            hint.getHintSource() == null ? "hint" : hint.getHintSource(),
+                            hint.getHint()))
+                    : Optional.empty();
+        }
+        if (event instanceof ModelCallEndEvent modelEnd) {
+            // 调用序号与累计值由 DefaultAgentRuntime 补齐，这里先置 0。
+            ChatUsage usage = modelEnd.getUsage();
+            if (usage == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new AgentRuntimeEvent.Usage(
+                    runId,
+                    0,
+                    usage.getInputTokens(),
+                    usage.getOutputTokens(),
+                    usage.getCachedTokens(),
+                    usage.getCacheCreationTokens(),
+                    usage.getReasoningTokens(),
+                    usage.getToolUsePromptTokens(),
+                    usage.getTotalTokens(),
+                    0L,
+                    0L,
+                    0L));
+        }
         if (event instanceof ToolResultEndEvent toolEnd) {
             // 耗时由 DefaultAgentRuntime 依据 ToolCallStartEvent 补齐，这里先置 0。
             return Optional.of(new AgentRuntimeEvent.ToolEnd(
@@ -78,6 +130,11 @@ public class AgentEventMapper {
                     runId,
                     "MAX_ITERS_EXCEEDED",
                     "已达到最大迭代次数（" + maxIters.getCurrentIter() + "/" + maxIters.getMaxIters() + "）"));
+        }
+        if (event instanceof RequireUserConfirmEvent confirm) {
+            // 权限决策为 ASK：Agent 暂停并等待人工确认，状态已持久化到 AgentStateStore。
+            return Optional.of(new AgentRuntimeEvent.ConfirmRequired(
+                    runId, PendingToolCalls.toContract(confirm.getToolCalls())));
         }
 
         log.debug("[runtime] 忽略未映射的 SDK 事件：runId={}，type={}", runId, event.getClass().getSimpleName());

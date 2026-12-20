@@ -72,4 +72,28 @@ public final class PermissionSql {
               FROM agentscope_permission_state
              WHERE 1 = 0
             """;
+
+    /** 启动时探测权限档位列是否存在：只读、无参数；列缺失时由调用方降级处理。 */
+    public static final String PROBE_CHAT_LEVEL = """
+            SELECT chat_level
+              FROM agentscope_permission_state
+             WHERE 1 = 0
+            """;
+
+    /** 读取指定会话显式选择的聊天权限档位。 */
+    public static final String SELECT_CHAT_LEVEL = """
+            SELECT chat_level
+              FROM agentscope_permission_state
+             WHERE user_id = ?
+               AND session_id = ?
+            """;
+
+    /** 更新指定会话的聊天权限档位（不改动权限规则 JSON）。 */
+    public static final String UPDATE_CHAT_LEVEL = """
+            UPDATE agentscope_permission_state
+               SET chat_level = ?,
+                   updated_at = ?
+             WHERE user_id = ?
+               AND session_id = ?
+            """;
 }

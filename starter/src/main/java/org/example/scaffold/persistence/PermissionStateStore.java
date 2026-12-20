@@ -3,6 +3,7 @@ package org.example.scaffold.persistence;
 import io.agentscope.core.permission.PermissionContextState;
 import java.util.Optional;
 import java.util.Set;
+import org.example.scaffold.permission.ChatPermissionLevel;
 
 /**
  * 权限状态持久化接口：按 {@code (userId, sessionId)} 保存会话级权限上下文
@@ -27,6 +28,32 @@ public interface PermissionStateStore {
 
     /** 列出某用户下已持久化权限状态的会话 ID。 */
     Set<String> listSessionIds(String userId);
+
+    /**
+     * 读取聊天页显式选择的权限档位；未选择或存储不支持时返回空（由调用方按规则推导）。
+     *
+     * <p>默认实现返回空：未实现档位持久化的存储仍然可用，只是刷新后档位按规则推导。
+     *
+     * @param userId    用户标识
+     * @param sessionId 会话标识
+     * @return 显式档位；没有时返回空
+     */
+    default Optional<ChatPermissionLevel> findChatLevel(String userId, String sessionId) {
+        return Optional.empty();
+    }
+
+    /**
+     * 保存聊天页显式选择的权限档位。
+     *
+     * <p>默认实现为空操作：权限规则本身仍会通过 {@link #save} 持久化并生效。
+     *
+     * @param userId    用户标识
+     * @param sessionId 会话标识
+     * @param level     目标档位
+     */
+    default void saveChatLevel(String userId, String sessionId, ChatPermissionLevel level) {
+        // 默认不持久化档位：调用方会退化为按规则推导。
+    }
 
     /** 释放资源（默认无操作）。 */
     default void close() {

@@ -76,6 +76,9 @@
             </svg>
           </button>
           <h1 id="title" title="新对话">新对话</h1>
+          <a class="btn btn-text admin-entry" href="/admin" title="进入管理后台（需要密码）">
+            管理后台
+          </a>
         </header>
 
         <div class="scroll" id="scroll">
@@ -100,7 +103,8 @@
               />
             </svg>
           </button>
-          <div class="composer-wrap">
+          <div class="composer-wrap" id="composerWrap">
+            <div class="drop-hint" id="dropHint" hidden>松开鼠标即可添加附件</div>
             <div class="alert alert-error" id="error" role="alert" hidden>
               <span id="errorText"></span>
               <button type="button" class="btn btn-text" id="errorClose" aria-label="关闭提示">
@@ -108,17 +112,68 @@
               </button>
             </div>
             <form class="composer" id="composer">
+              <!-- 待发送附件：粘贴 / 拖拽 / 选择的上传结果，发送前可移除 -->
+              <div class="attachments" id="attachments" hidden></div>
               <textarea
                 id="input"
                 rows="2"
-                placeholder="给 Agent 发送消息"
+                placeholder="给 Agent 发送消息（可直接粘贴或拖拽图片、文件）"
                 aria-label="输入消息"
               ></textarea>
               <div class="composer-toolbar">
-                <span class="composer-agent">Agent</span>
+                <div class="composer-left">
+                  <span class="composer-agent">Agent</span>
+                  <button
+                    type="button"
+                    class="btn btn-text attach-btn"
+                    id="attachBtn"
+                    title="选择图片或文件上传"
+                    aria-label="选择图片或文件上传"
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                      <path
+                        d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                    <span>附件</span>
+                  </button>
+                  <input
+                    type="file"
+                    id="fileInput"
+                    multiple
+                    accept="image/*,.txt,.md,.json,.csv,.log,.xml,.yaml,.yml,.pdf"
+                    hidden
+                  />
+                  <label class="permission-level" for="permissionLevel">
+                    <span class="permission-level-label">权限</span>
+                    <select
+                      id="permissionLevel"
+                      class="permission-select"
+                      aria-label="工具调用权限档位"
+                      title="高风险工具调用会暂停，等你确认后再执行"
+                    >
+                      <option value="ask">默认询问</option>
+                      <option value="auto">无需询问</option>
+                      <option value="full">完全访问</option>
+                    </select>
+                  </label>
+                </div>
                 <div class="composer-actions">
                   <button type="button" class="btn btn-default" id="stop" hidden>
                     停止生成
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-default"
+                    id="interrupt"
+                    title="中断当前回答并立即发送这条消息"
+                    hidden
+                  >
+                    中断并发送
                   </button>
                   <button
                     type="submit"
@@ -140,8 +195,14 @@
                 </div>
               </div>
             </form>
+            <div class="queue-hint" id="queueHint" hidden></div>
+            <div class="permission-hint" id="permissionHint" hidden></div>
+            <div class="token-bar" id="tokenBar" hidden>
+              <span class="token-title">Token 消耗</span>
+              <div class="token-parts" id="tokenParts"></div>
+            </div>
             <div class="composer-hint">
-              <span>Enter 发送 · Shift + Enter 换行</span>
+              <span>Enter 发送 · Shift + Enter 换行 · 支持粘贴 / 拖拽图片与文件</span>
               <span>AI 生成内容，请核实重要信息</span>
             </div>
           </div>

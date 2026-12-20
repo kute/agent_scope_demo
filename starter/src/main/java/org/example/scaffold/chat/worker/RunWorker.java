@@ -2,6 +2,9 @@ package org.example.scaffold.chat.worker;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,11 +17,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
+import org.example.scaffold.attachment.AttachmentMetadataCodec;
+import org.example.scaffold.attachment.AttachmentRef;
+import org.example.scaffold.attachment.AttachmentService;
+import org.example.scaffold.chat.event.RunContextItem;
 import org.example.scaffold.chat.event.RunEvent;
 import org.example.scaffold.chat.event.RunEventLog;
 import org.example.scaffold.chat.event.RunEventPublisher;
+import org.example.scaffold.chat.event.RunPendingToolCall;
 import org.example.scaffold.chat.queue.RunCommand;
 import org.example.scaffold.chat.queue.RunCommandHandler;
+import org.example.scaffold.chat.run.RunInputMetadataCodec;
 import org.example.scaffold.chat.run.RunStatus;
 import org.example.scaffold.common.logging.LogContext;
 import org.example.scaffold.observability.RunMetrics;
@@ -27,6 +36,7 @@ import org.example.scaffold.persistence.message.ConversationMessageStore;
 import org.example.scaffold.persistence.run.AgentRunRecord;
 import org.example.scaffold.persistence.run.AgentRunStore;
 import org.example.scaffold.properties.RunProperties;
+import org.example.scaffold.runtime.contract.AgentAttachment;
 import org.example.scaffold.runtime.contract.AgentCommand;
 import org.example.scaffold.runtime.contract.AgentRuntime;
 import org.example.scaffold.runtime.contract.AgentRuntimeEvent;
@@ -73,6 +83,8 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
     private final RunMetrics metrics;
     private final RunLeaseManager leaseManager;
     private final Clock clock;
+    /** 附件服务（可选）：为空时忽略输入消息携带的附件。 */
+    private final AttachmentService attachmentService;
     private final String workerId;
     private final ExecutorService executor;
     private final Semaphore slots;
@@ -102,7 +114,7 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
             RunMetrics metrics,
             RunLeaseManager leaseManager) {
         this(runStore, messageStore, agentRuntime, eventLog, eventPublisher, properties,
-                metrics, leaseManager, Clock.systemUTC(), defaultWorkerId());
+                metrics, leaseManager, Clock.systemUTC(), defaultWorkerId(), null);
     }
 
     /**
@@ -130,6 +142,37 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
             RunLeaseManager leaseManager,
             Clock clock,
             String workerId) {
+        this(runStore, messageStore, agentRuntime, eventLog, eventPublisher, properties,
+                metrics, leaseManager, clock, workerId, null);
+    }
+
+    /**
+     * 创建 Worker（可注入时钟、实例标识与附件服务）。
+     *
+     * @param runStore          run 存储
+     * @param messageStore      会话消息存储
+     * @param agentRuntime      Agent 运行时
+     * @param eventLog          事件日志
+     * @param eventPublisher    事件聚合发布器
+     * @param properties        run 配置
+     * @param metrics           指标门面，可为空
+     * @param leaseManager      租约管理器
+     * @param clock             时钟
+     * @param workerId          Worker 实例标识
+     * @param attachmentService 附件服务，可为空
+     */
+    public RunWorker(
+            AgentRunStore runStore,
+            ConversationMessageStore messageStore,
+            AgentRuntime agentRuntime,
+            RunEventLog eventLog,
+            RunEventPublisher eventPublisher,
+            RunProperties properties,
+            RunMetrics metrics,
+            RunLeaseManager leaseManager,
+            Clock clock,
+            String workerId,
+            AttachmentService attachmentService) {
         if (runStore == null
                 || messageStore == null
                 || agentRuntime == null
@@ -149,6 +192,7 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
         this.metrics = metrics == null ? new RunMetrics() : metrics;
         this.leaseManager = leaseManager;
         this.clock = clock;
+        this.attachmentService = attachmentService;
         this.workerId = workerId == null || workerId.isBlank() ? defaultWorkerId() : workerId.trim();
         int concurrency = Math.max(1, properties.getKafka().getConsumerConcurrency());
         this.executor = Executors.newFixedThreadPool(concurrency, runnable -> {
@@ -295,6 +339,65 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
         }
     }
 
+    /**
+     * 解析输入消息携带的附件，转换为运行时可消费的多模态载荷。
+     *
+     * <p>表示方式：
+     * <ul>
+     *   <li>图片 → Base64 数据，由运行时构造 {@code ImageBlock}；</li>
+     *   <li>文本类 → 截断后内联为文本块；</li>
+     *   <li>其余类型 → 只给出名称/类型/大小说明，避免把无法解析的二进制塞进模型输入。</li>
+     * </ul>
+     * 未装配附件服务时忽略附件（仅记录告警），保证既有链路不受影响。
+     */
+    private List<AgentAttachment> resolveAttachments(ActiveExecution active, ConversationMessage inputMessage) {
+        List<AttachmentRef> refs = AttachmentMetadataCodec.decode(inputMessage.metadataJson());
+        if (refs.isEmpty()) {
+            return List.of();
+        }
+        if (attachmentService == null) {
+            log.warn("[worker] 输入携带附件但未装配附件服务，已忽略：runId={}，attachments={}",
+                    active.runId, refs.size());
+            return List.of();
+        }
+        List<AgentAttachment> attachments = new ArrayList<>(refs.size());
+        for (AttachmentRef ref : refs) {
+            AttachmentService.ResolvedAttachment resolved = attachmentService.load(active.userId, ref.id());
+            attachments.add(toAgentAttachment(resolved));
+        }
+        log.info("[worker] 已加载输入附件：runId={}，attachments={}", active.runId, attachments.size());
+        return List.copyOf(attachments);
+    }
+
+    /** 把已解析附件转换为运行时载荷。 */
+    private AgentAttachment toAgentAttachment(AttachmentService.ResolvedAttachment resolved) {
+        AttachmentRef ref = resolved.ref();
+        if (ref.isImage()) {
+            return new AgentAttachment(
+                    ref.name(),
+                    ref.mediaType(),
+                    Base64.getEncoder().encodeToString(resolved.data()),
+                    null);
+        }
+        String header = "【附件：" + ref.name() + "（" + ref.mediaType() + "，" + ref.size() + " 字节）】";
+        if (AttachmentService.isInlineText(ref.mediaType())) {
+            int maxChars = attachmentService.inlineTextMaxChars();
+            String text = resolved.asText();
+            boolean truncated = text.length() > maxChars;
+            String body = truncated ? text.substring(0, maxChars) : text;
+            return new AgentAttachment(
+                    ref.name(),
+                    ref.mediaType(),
+                    null,
+                    header + "\n" + body + (truncated ? "\n…（内容已截断）" : ""));
+        }
+        return new AgentAttachment(
+                ref.name(),
+                ref.mediaType(),
+                null,
+                header + "当前不支持解析该格式的内容，如需分析请说明期望的处理方式。");
+    }
+
     private void execute(ActiveExecution active) {
         ConversationMessage inputMessage;
         try {
@@ -309,12 +412,23 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
             finalizeFailure(active, "INPUT_MESSAGE_MISSING", "任务输入消息不存在");
             return;
         }
+        List<AgentAttachment> attachments;
+        try {
+            attachments = resolveAttachments(active, inputMessage);
+        } catch (RuntimeException e) {
+            log.error("[worker] 解析输入附件失败：runId={}，error={}",
+                    active.runId, e.getClass().getSimpleName());
+            finalizeFailure(active, "ATTACHMENT_UNAVAILABLE", "读取任务附件失败");
+            return;
+        }
         AgentCommand command = new AgentCommand(
                 active.runId,
                 active.sessionId,
                 active.userId,
                 inputMessage.content(),
-                active.traceId);
+                active.traceId,
+                attachments,
+                RunInputMetadataCodec.decodeConfirmations(inputMessage.metadataJson()));
 
         publishStarted(active);
 
@@ -510,6 +624,36 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
                     toolEnd.state(),
                     toolEnd.durationMs());
         }
+        if (event instanceof AgentRuntimeEvent.Prompt prompt) {
+            return RunEvent.prompt(active.runId, prompt.source(), prompt.text());
+        }
+        if (event instanceof AgentRuntimeEvent.Context context) {
+            List<RunContextItem> items = context.items().stream()
+                    .map(item -> new RunContextItem(item.role(), item.text(), item.latest()))
+                    .toList();
+            return RunEvent.context(
+                    active.runId, context.callIndex(), items, context.toolNames());
+        }
+        if (event instanceof AgentRuntimeEvent.ToolArgs toolArgs) {
+            return RunEvent.toolArgs(
+                    active.runId, toolArgs.toolCallId(), toolArgs.name(), toolArgs.delta());
+        }
+        if (event instanceof AgentRuntimeEvent.ToolResult toolResult) {
+            return RunEvent.toolResult(
+                    active.runId, toolResult.toolCallId(), toolResult.name(), toolResult.delta());
+        }
+        if (event instanceof AgentRuntimeEvent.Usage usage) {
+            return RunEvent.usage(active.runId, usageJson(usage));
+        }
+        if (event instanceof AgentRuntimeEvent.ConfirmRequired confirmRequired) {
+            // 工具调用等待人工确认：本次 run 正常结束，卡片由前端渲染，下一次调用必须携带确认决定。
+            List<RunPendingToolCall> pending = confirmRequired.pending().stream()
+                    .map(item -> new RunPendingToolCall(item.toolCallId(), item.name(), item.inputJson()))
+                    .toList();
+            log.info("[confirm] 工具调用等待人工确认：runId={}，sessionId={}，pending={}",
+                    active.runId, active.sessionId, pending.size());
+            return RunEvent.confirmRequired(active.runId, pending);
+        }
         if (event instanceof AgentRuntimeEvent.End end) {
             if (end.content() != null && !end.content().isEmpty()) {
                 synchronized (active.outputLock) {
@@ -531,6 +675,22 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
             return null;
         }
         return null;
+    }
+
+    /** 拼装 token 用量 JSON：字段全部为数值，无需引入序列化器。 */
+    private static String usageJson(AgentRuntimeEvent.Usage usage) {
+        return "{\"callIndex\":" + usage.callIndex()
+                + ",\"inputTokens\":" + usage.inputTokens()
+                + ",\"outputTokens\":" + usage.outputTokens()
+                + ",\"cachedTokens\":" + usage.cachedTokens()
+                + ",\"cacheCreationTokens\":" + usage.cacheCreationTokens()
+                + ",\"reasoningTokens\":" + usage.reasoningTokens()
+                + ",\"toolUsePromptTokens\":" + usage.toolUsePromptTokens()
+                + ",\"totalTokens\":" + usage.totalTokens()
+                + ",\"cumulativeInputTokens\":" + usage.cumulativeInputTokens()
+                + ",\"cumulativeOutputTokens\":" + usage.cumulativeOutputTokens()
+                + ",\"cumulativeTotalTokens\":" + usage.cumulativeTotalTokens()
+                + "}";
     }
 
     private void finalizeSuccess(ActiveExecution active) {

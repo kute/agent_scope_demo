@@ -17,6 +17,18 @@ public enum RunEventType {
     TOOL_START("tool_start", false),
     /** 工具调用结束。 */
     TOOL_END("tool_end", false),
+    /** 提示词注入（系统提示词、运行时 hint）。 */
+    PROMPT("prompt", false),
+    /** 一次模型调用前注入的上下文消息与工具清单。 */
+    CONTEXT("context", false),
+    /** 工具入参增量。 */
+    TOOL_ARGS("tool_args", false),
+    /** 工具结果增量。 */
+    TOOL_RESULT("tool_result", false),
+    /** 单次模型调用的 token 用量。 */
+    USAGE("usage", false),
+    /** 工具调用等待人工确认（HITL 暂停）。 */
+    CONFIRM_REQUIRED("confirm_required", false),
     /** 正常完成终态。 */
     RUN_COMPLETED("run_completed", true),
     /** 失败终态。 */

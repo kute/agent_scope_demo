@@ -5,13 +5,17 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
+import org.example.scaffold.attachment.AttachmentRef;
+import org.example.scaffold.attachment.AttachmentService;
 import org.example.scaffold.chat.event.RunEvent;
 import org.example.scaffold.chat.event.RunEventLog;
 import org.example.scaffold.chat.queue.RunCommand;
@@ -25,6 +29,9 @@ import org.example.scaffold.persistence.message.ConversationMessageStore;
 import org.example.scaffold.persistence.run.AgentRunRecord;
 import org.example.scaffold.persistence.run.AgentRunStore;
 import org.example.scaffold.properties.RunProperties;
+import org.example.scaffold.runtime.PendingConfirmationService;
+import org.example.scaffold.runtime.contract.AgentConfirmation;
+import org.example.scaffold.runtime.contract.AgentPendingToolCall;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -58,6 +65,18 @@ public class ChatRunService {
     /** 幂等键长度上限（与 schema VARCHAR(128) 对齐）。 */
     private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 
+    /** 单次确认请求允许的最大工具调用数量。 */
+    private static final int MAX_CONFIRMATIONS = 20;
+
+    /** 拒绝原因长度上限。 */
+    private static final int MAX_CONFIRMATION_REASON_LENGTH = 200;
+
+    /** 允许执行待确认工具调用时写入的输入占位文案。 */
+    private static final String CONFIRM_ALLOW_TEXT = "已允许执行待确认的工具调用";
+
+    /** 拒绝执行待确认工具调用时写入的输入占位文案。 */
+    private static final String CONFIRM_DENY_TEXT = "已拒绝待确认的工具调用";
+
     /** 入队失败时的稳定错误码。 */
     private static final String ENQUEUE_FAILED = "ENQUEUE_FAILED";
 
@@ -69,6 +88,10 @@ public class ChatRunService {
     private final RunMetrics metrics;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
+    /** 附件服务（可选）：为空表示未装配附件能力，带附件的创建请求会被拒绝。 */
+    private final AttachmentService attachmentService;
+    /** 待确认工具调用查询（可选）：为空表示不提供待确认查询接口。 */
+    private final PendingConfirmationService pendingConfirmationService;
     private final Map<String, Deque<Long>> createTimestamps = new ConcurrentHashMap<>();
 
     /**
@@ -91,7 +114,7 @@ public class ChatRunService {
             RunMetrics metrics,
             PlatformTransactionManager transactionManager) {
         this(runStore, messageStore, queue, eventLog, properties, metrics,
-                transactionManager, Clock.systemUTC());
+                transactionManager, Clock.systemUTC(), null);
     }
 
     /**
@@ -115,6 +138,62 @@ public class ChatRunService {
             RunMetrics metrics,
             PlatformTransactionManager transactionManager,
             Clock clock) {
+        this(runStore, messageStore, queue, eventLog, properties, metrics,
+                transactionManager, clock, null);
+    }
+
+    /**
+     * 创建 run 服务（可注入时钟与附件服务）。
+     *
+     * @param runStore           run 存储
+     * @param messageStore       会话消息存储
+     * @param queue              任务命令队列
+     * @param eventLog           事件日志
+     * @param properties         run 配置
+     * @param metrics            指标门面，可为空
+     * @param transactionManager 事务管理器
+     * @param clock              时钟
+     * @param attachmentService  附件服务，可为空（为空时不支持带附件创建）
+     */
+    public ChatRunService(
+            AgentRunStore runStore,
+            ConversationMessageStore messageStore,
+            RunQueue queue,
+            RunEventLog eventLog,
+            RunProperties properties,
+            RunMetrics metrics,
+            PlatformTransactionManager transactionManager,
+            Clock clock,
+            AttachmentService attachmentService) {
+        this(runStore, messageStore, queue, eventLog, properties, metrics,
+                transactionManager, clock, attachmentService, null);
+    }
+
+    /**
+     * 创建 run 服务（可注入时钟、附件服务与待确认查询服务）。
+     *
+     * @param runStore                   run 存储
+     * @param messageStore               会话消息存储
+     * @param queue                      任务命令队列
+     * @param eventLog                   事件日志
+     * @param properties                 run 配置
+     * @param metrics                    指标门面，可为空
+     * @param transactionManager         事务管理器
+     * @param clock                      时钟
+     * @param attachmentService          附件服务，可为空（为空时不支持带附件创建）
+     * @param pendingConfirmationService 待确认工具调用查询，可为空（为空时不提供待确认查询）
+     */
+    public ChatRunService(
+            AgentRunStore runStore,
+            ConversationMessageStore messageStore,
+            RunQueue queue,
+            RunEventLog eventLog,
+            RunProperties properties,
+            RunMetrics metrics,
+            PlatformTransactionManager transactionManager,
+            Clock clock,
+            AttachmentService attachmentService,
+            PendingConfirmationService pendingConfirmationService) {
         if (runStore == null
                 || messageStore == null
                 || queue == null
@@ -132,6 +211,8 @@ public class ChatRunService {
         this.metrics = metrics == null ? new RunMetrics() : metrics;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = clock;
+        this.attachmentService = attachmentService;
+        this.pendingConfirmationService = pendingConfirmationService;
     }
 
     /**
@@ -151,15 +232,77 @@ public class ChatRunService {
             String input,
             String idempotencyKey,
             String traceId) {
+        return createRun(userId, sessionId, input, idempotencyKey, traceId, List.of());
+    }
+
+    /**
+     * 创建（或幂等返回）一个长任务 run，可携带附件。
+     *
+     * @param userId         当前用户标识
+     * @param sessionId      会话标识
+     * @param input          用户输入文本；携带附件时允许为空
+     * @param idempotencyKey 幂等键，可为空（为空时服务端生成）
+     * @param traceId        链路追踪标识，可为空
+     * @param attachmentIds  附件标识列表，可为空
+     * @return 创建结果（含是否新建，用于 202/200）
+     * @throws ApiException 参数非法（400）、幂等冲突（409）、会话已有活跃 run（409）、限流（429）、入队失败（503）
+     */
+    public CreateOutcome createRun(
+            String userId,
+            String sessionId,
+            String input,
+            String idempotencyKey,
+            String traceId,
+            List<String> attachmentIds) {
+        return createRun(userId, sessionId, input, idempotencyKey, traceId, attachmentIds, List.of());
+    }
+
+    /**
+     * 创建（或幂等返回）一个长任务 run，可携带附件与人工确认决定（HITL 恢复）。
+     *
+     * <p>携带确认决定时输入允许为空：服务端按「全部允许 / 存在拒绝」写入说明文案，
+     * 真正的工具调用由运行时按会话状态还原，前端无法伪造工具入参。
+     *
+     * @param userId         当前用户标识
+     * @param sessionId      会话标识
+     * @param input          用户输入文本；携带附件或确认决定时允许为空
+     * @param idempotencyKey 幂等键，可为空（为空时服务端生成）
+     * @param traceId        链路追踪标识，可为空
+     * @param attachmentIds  附件标识列表，可为空
+     * @param confirmations  人工确认决定列表，可为空
+     * @return 创建结果（含是否新建，用于 202/200）
+     * @throws ApiException 参数非法（400）、幂等冲突（409）、会话已有活跃 run（409）、限流（429）、入队失败（503）
+     */
+    public CreateOutcome createRun(
+            String userId,
+            String sessionId,
+            String input,
+            String idempotencyKey,
+            String traceId,
+            List<String> attachmentIds,
+            List<AgentConfirmation> confirmations) {
         String owner = requireKey(userId, "userId");
         String session = requireKey(sessionId, "sessionId");
-        if (input == null || input.isBlank()) {
-            throw new IllegalArgumentException("输入内容不能为空");
+        // 附件先做归属与数量校验：仅发送附件时允许输入为空，正文用占位文案落库（消息正文不允许空串）。
+        List<AttachmentRef> attachments = resolveAttachments(owner, attachmentIds);
+        List<AgentConfirmation> decisions = requireConfirmations(confirmations);
+        String effectiveInput = input == null ? "" : input;
+        if (effectiveInput.isBlank()) {
+            if (!decisions.isEmpty()) {
+                effectiveInput = decisions.stream().allMatch(AgentConfirmation::confirmed)
+                        ? CONFIRM_ALLOW_TEXT
+                        : CONFIRM_DENY_TEXT;
+            } else if (!attachments.isEmpty()) {
+                effectiveInput = AttachmentService.PLACEHOLDER_TEXT;
+            } else {
+                throw new IllegalArgumentException("输入内容不能为空");
+            }
         }
-        if (input.length() > properties.getMaxInputChars()) {
+        if (effectiveInput.length() > properties.getMaxInputChars()) {
             throw new IllegalArgumentException(
                     "输入内容超过长度上限 " + properties.getMaxInputChars() + " 字符");
         }
+        String metadataJson = RunInputMetadataCodec.encode(attachments, decisions);
         String key = resolveIdempotencyKey(idempotencyKey);
         String safeTraceId = traceId == null || traceId.isBlank() ? null : traceId.trim();
         if (safeTraceId != null && safeTraceId.length() > 64) {
@@ -169,7 +312,7 @@ public class ChatRunService {
         // 1. 幂等重放：同一用户同一幂等键且请求一致时直接返回已有 run（不占用限流配额）。
         Optional<AgentRunRecord> existing = runStore.findByIdempotencyKey(owner, key);
         if (existing.isPresent()) {
-            return resolveIdempotent(existing.get(), session, input);
+            return resolveIdempotent(existing.get(), session, effectiveInput);
         }
 
         // 2. 限流与活跃数校验。
@@ -222,9 +365,9 @@ public class ChatRunService {
                 runId,
                 owner,
                 "USER",
-                input,
+                effectiveInput,
                 "text",
-                null,
+                metadataJson,
                 now);
         try {
             transactionTemplate.executeWithoutResult(status -> {
@@ -235,7 +378,7 @@ public class ChatRunService {
             // 并发创建触发唯一约束：回查幂等键或会话活跃 run，映射为稳定业务错误。
             Optional<AgentRunRecord> conflict = runStore.findByIdempotencyKey(owner, key);
             if (conflict.isPresent()) {
-                return resolveIdempotent(conflict.get(), session, input);
+                return resolveIdempotent(conflict.get(), session, effectiveInput);
             }
             Optional<AgentRunRecord> active = runStore.findActiveBySession(session);
             if (active.isPresent()) {
@@ -264,8 +407,8 @@ public class ChatRunService {
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "任务队列暂不可用，请稍后重试");
         }
-        log.info("[run] 已创建并入队：runId={}，sessionId={}，idempotencyKey={}，inputChars={}",
-                runId, session, key, input.length());
+        log.info("[run] 已创建并入队：runId={}，sessionId={}，idempotencyKey={}，inputChars={}，attachments={}，confirmations={}",
+                runId, session, key, effectiveInput.length(), attachments.size(), decisions.size());
         return new CreateOutcome(run, true);
     }
 
@@ -366,6 +509,62 @@ public class ChatRunService {
             nextBefore = new MessageCursor(last.createdAt(), last.messageId()).format();
         }
         return new MessagePage(List.copyOf(items), nextBefore);
+    }
+
+    /**
+     * 查询会话中等待人工确认的工具调用（页面刷新后还原确认卡片）。
+     *
+     * @param userId    当前用户标识
+     * @param sessionId 会话标识
+     * @return 待确认工具调用；无待确认时返回空列表
+     * @throws ApiException 会话不存在或非本人时 404
+     */
+    public List<AgentPendingToolCall> listPendingConfirmations(String userId, String sessionId) {
+        requireKey(userId, "userId");
+        requireKey(sessionId, "sessionId");
+        if (!runStore.existsBySessionAndUser(sessionId, userId)) {
+            throw new ApiException(
+                    ApiErrorCodes.NOT_FOUND, HttpStatus.NOT_FOUND, "会话不存在或无权访问");
+        }
+        if (pendingConfirmationService == null) {
+            return List.of();
+        }
+        return pendingConfirmationService.find(userId, sessionId);
+    }
+
+    /** 校验确认决定：数量上限、标识唯一与拒绝原因长度。 */
+    private static List<AgentConfirmation> requireConfirmations(List<AgentConfirmation> confirmations) {
+        if (confirmations == null || confirmations.isEmpty()) {
+            return List.of();
+        }
+        if (confirmations.size() > MAX_CONFIRMATIONS) {
+            throw new IllegalArgumentException("确认决定数量不能超过 " + MAX_CONFIRMATIONS);
+        }
+        Set<String> seen = new HashSet<>();
+        for (AgentConfirmation confirmation : confirmations) {
+            if (confirmation == null) {
+                throw new IllegalArgumentException("确认决定不能为空");
+            }
+            if (!seen.add(confirmation.toolCallId())) {
+                throw new IllegalArgumentException("重复的工具调用确认：" + confirmation.toolCallId());
+            }
+            String reason = confirmation.reason();
+            if (reason != null && reason.length() > MAX_CONFIRMATION_REASON_LENGTH) {
+                throw new IllegalArgumentException(
+                        "拒绝原因长度不能超过 " + MAX_CONFIRMATION_REASON_LENGTH + " 字符");
+            }
+        }
+        return List.copyOf(confirmations);
+    }
+
+    /** 校验附件：归属、数量上限与存在性；未装配附件服务时拒绝带附件请求。 */
+    private List<AttachmentRef> resolveAttachments(String userId, List<String> attachmentIds) {        if (attachmentIds == null || attachmentIds.isEmpty()) {
+            return List.of();
+        }
+        if (attachmentService == null) {
+            throw new IllegalArgumentException("附件功能不可用（未装配 AttachmentService）");
+        }
+        return attachmentService.requireOwned(userId, attachmentIds);
     }
 
     /** 幂等键为空时生成服务端幂等键，并校验长度。 */

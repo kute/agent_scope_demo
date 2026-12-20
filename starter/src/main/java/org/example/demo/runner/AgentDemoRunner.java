@@ -32,10 +32,17 @@ import org.example.scaffold.runtime.contract.RuntimeContextKeys;
 import org.example.demo.init.DemoPermissionPolicy;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * 演示运行器（Spring 的 {@code ApplicationRunner}）：容器启动完成后自动执行。
+ *
+ * <p><b>默认关闭</b>：只有显式配置 {@code demo.runner.enabled=true}（或环境变量
+ * {@code DEMO_RUNNER_ENABLED=true}、命令行参数 {@code --demo.runner.enabled=true}）时才会注册本 Bean，
+ * 并在服务启动后执行演示；关闭时容器中不存在本 Bean，应用仅提供 HTTP API、聊天页面与 Worker 链路，
+ * 不会在启动后自动调用模型。演示专用的 {@code HarnessAgent} Bean（{@code DemoAgentConfiguration}）
+ * 使用同一开关，避免关闭时额外创建长驻 Agent。
  *
  * <p>覆盖截图要求的全部内容：
  * <ul>
@@ -44,7 +51,7 @@ import org.springframework.stereotype.Component;
  *       技能、计划模式、Channel。</li>
  * </ul>
  *
- * <p>运行参数：
+ * <p>运行参数（仅在开启后生效）：
  * <ul>
  *   <li>{@code --chat}：进入交互对话模式（默认执行引导式自动演示）；</li>
  *   <li>{@code --demo.agent.sandbox-enabled=true}：切换为 Docker 沙箱文件系统；</li>
@@ -53,6 +60,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(prefix = "demo.runner", name = "enabled", havingValue = "true")
 public class AgentDemoRunner implements ApplicationRunner {
 
     /** Agent 配置（由 application.yml 的 demo.agent.* 绑定）。 */

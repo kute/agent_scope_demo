@@ -1,9 +1,11 @@
 package org.example.scaffold.observability;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.PostConstruct;
 import org.example.scaffold.common.logging.ReactorLogContext;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,6 +25,18 @@ public class ObservabilityConfiguration {
     @PostConstruct
     void installLogContextPropagation() {
         ReactorLogContext.install();
+    }
+
+    /**
+     * 兜底指标注册表：容器中没有 {@link MeterRegistry} 时注册一个内存实现，
+     * 保证 {@code RunMetrics} / {@code AgentMetrics} 真正记录指标，并让管理后台「指标监控」有数据可看。
+     *
+     * @return MeterRegistry
+     */
+    @Bean
+    @ConditionalOnMissingBean(MeterRegistry.class)
+    public MeterRegistry meterRegistry() {
+        return new SimpleMeterRegistry();
     }
 
     /**

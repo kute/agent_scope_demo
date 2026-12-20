@@ -42,6 +42,9 @@ build/
 ### AgentScope 运行期目录（工作区 / 状态 / 记忆，由程序启动时自动创建） ###
 .agentscope/
 
+### WorkBuddy 项目数据（本地记忆与会话数据，禁止提交） ###
+.workbuddy/
+
 ### 本地敏感配置（含 API Key / 数据库口令等，禁止提交） ###
 application-local.yml
 application-local.yaml

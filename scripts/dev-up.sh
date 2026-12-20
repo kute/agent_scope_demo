@@ -23,4 +23,4 @@ if ! docker compose ps --status running --services | grep -qx 'kafka'; then
 fi
 
 echo "[dev-up] Kafka 已就绪（${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092}），启动应用（docker profile）..."
-exec mvn -q -pl starter spring-boot:run -Dspring-boot.run.profiles=docker
+exec mvn -q -pl starter spring-boot:run -Dspring-boot.run.profiles=local

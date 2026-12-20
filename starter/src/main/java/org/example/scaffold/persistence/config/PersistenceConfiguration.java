@@ -20,6 +20,8 @@ import org.example.scaffold.persistence.message.MessageSql;
 import org.example.scaffold.persistence.run.AgentRunSql;
 import org.example.scaffold.persistence.run.AgentRunStore;
 import org.example.scaffold.persistence.run.JdbcAgentRunStore;
+import org.example.scaffold.persistence.session.ChatSessionStore;
+import org.example.scaffold.persistence.session.JdbcChatSessionStore;
 import org.example.scaffold.properties.AgentStateProperties;
 import org.example.scaffold.persistence.JdbcPermissionStateStore;
 import org.example.scaffold.persistence.PermissionAwareAgentStateStore;
@@ -117,6 +119,21 @@ public class PersistenceConfiguration {
         ConversationMessageStore store =
                 new JdbcConversationMessageStore(new JdbcTemplate(dataSource), sensitiveTextCipher);
         log.info("[persistence] 会话消息存储初始化完成：table={}", MessageSql.TABLE_NAME);
+        return store;
+    }
+
+    /**
+     * 会话存储（由 {@code agent_run} 聚合会话列表，标题取 {@code conversation_message} 最早用户消息）。
+     *
+     * <p>构造时校验 run 表与消息表存在，缺表在启动阶段快速失败并提示执行初始化脚本。
+     */
+    @Bean
+    public ChatSessionStore chatSessionStore(
+            DataSource dataSource, SensitiveTextCipher sensitiveTextCipher) {
+        ChatSessionStore store =
+                new JdbcChatSessionStore(new JdbcTemplate(dataSource), sensitiveTextCipher);
+        log.info("[persistence] 会话存储初始化完成：tables={}/{}",
+                AgentRunSql.TABLE_NAME, MessageSql.TABLE_NAME);
         return store;
     }
 

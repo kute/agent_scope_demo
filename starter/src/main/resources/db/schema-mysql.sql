@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS agent_run (
   UNIQUE KEY uq_agent_run_user_idempotency (user_id, idempotency_key),
   UNIQUE KEY uq_agent_run_session_active (session_id, active_key),
   KEY idx_agent_run_session_status (session_id, status),
+  KEY idx_agent_run_user_created (user_id, created_at),
   KEY idx_agent_run_status_lease (status, lease_until)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 

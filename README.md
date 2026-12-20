@@ -220,6 +220,9 @@ mvn -q -pl starter spring-boot:run -Dspring-boot.run.arguments=--demo.agent.sand
 可通过 `--spring.profiles.active=xxx` 或环境变量 `SPRING_PROFILES_ACTIVE` 切换；本地敏感配置放在
 `starter/src/main/resources/application-local.yml`（已忽略，不提交）。
 
+服务启动后打开 <http://localhost:8081/chat>（根路径 `/` 会自动重定向）即可使用内置聊天页面，
+页面说明见下文「4. 聊天页面」。
+
 ### 3. 异步 Run API 与 SSE
 
 WebFlux 提供长任务 Run API：`POST` 创建 run 后立即返回 `runId + streamUrl`，Worker 通过 Kafka 命令队列消费、
@@ -235,6 +238,11 @@ WebFlux 提供长任务 Run API：`POST` 创建 run 后立即返回 `runId + str
 | `GET` | `/api/chat/runs/{runId}/stream` | SSE 订阅 / 断线续流 | `200 text/event-stream` |
 | `POST` | `/api/chat/runs/{runId}/cancel` | 显式取消 run（幂等） | 排队中直接取消 / 已终态 `200`；执行中受理 `202` |
 | `GET` | `/api/chat/sessions/{sessionId}/messages` | 历史消息游标分页（`before={createdAt}:{messageId}`、`limit=1..100`，默认 20） | `200` |
+| `GET` | `/api/chat/sessions` | 会话分页列表（`limit=1..100` 默认 50、`offset` 非负，默认 0），按最近活跃时间倒序 | `200` |
+| `POST` | `/api/chat/sessions` | 分配新会话标识（会话在首次创建 run 时落库） | `201` |
+| `DELETE` | `/api/chat/sessions/{sessionId}` | 删除会话及其消息；不存在或非本人 `404`，仍有活跃 run `409` | `204` |
+| `GET` | `/api/me` | 当前用户标识、角色与是否已认证 | `200` |
+| `GET` | `/chat` | 聊天页面入口（`/` 会重定向到 `/chat`） | `200 text/html` |
 
 创建 run 请求与响应示例：
 
@@ -409,6 +417,27 @@ SSE 需要保持长连接并逐帧下发，部署时需关闭响应缓冲与压�
 - 消费 lag、生产失败、重试次数、DLT 数量与 SSE 活跃连接数应接入监控；Kafka SASL/SSL 认证、ACL 与密钥只从环境变量/密钥管理注入，禁止提交到仓库或写入 `.env.example`。
 - 多实例：`api` 角色负责 HTTP/SSE 与入队，`worker` 角色负责消费命令、租约执行与 Reaper；共享 Kafka 与共享数据库（跨主机多实例应切换 MySQL/PostgreSQL，SQLite 本地文件仅适合单机验证）。租约由数据库 CAS + `attempt` fencing 保证，Reaper 按数据库事实源回收过期租约并重发滞留 `QUEUED` 命令。
 
+### 4. 聊天页面
+
+内置一套零构建的聊天页面，源码位于 `starter/src/main/resources/static/`（`chat.html` / `chat.css` / `chat.js`），
+随应用一起打包，**无需 Node、无需单独部署前端**。`ChatPageController` 把 `/chat` 映射到 `static/chat.html`，
+根路径 `/` 重定向到 `/chat`。
+
+页面能力：
+
+- 左侧会话列表：分页加载会话（标题取该会话首条用户消息）、搜索过滤、新建对话、删除会话（存在活跃 run 时提示先取消）；
+- 右侧消息流：用户气泡、助手回答（Markdown 渲染）、思考过程折叠面板、工具调用步骤列表（运行中/成功/失败态与耗时）、复制回答;
+- 流式链路：`POST /api/chat/runs` 创建 run 后，用 `fetch` + `ReadableStream` 订阅 `GET /api/chat/runs/{runId}/stream`，
+  消费 `run_started` / `thinking` / `content` / `tool_start` / `tool_end` / `run_completed` / `run_failed` / `run_cancelled` 事件，
+  支持「停止生成」（`POST /api/chat/runs/{runId}/cancel`）与断线续流（`Last-Event-ID` 头 + `?lastEventId=` 兜底）;
+- 历史回放：切换会话时用 `GET /api/chat/sessions/{sessionId}/messages` 游标分页加载历史消息;
+- 主题与响应式：支持浅色/深色切换（记忆到 `localStorage`），窄屏自动折叠侧栏。
+
+鉴权说明：页面与静态资源已加入 `demo.auth.public-paths`（浏览器加载页面时无法携带 API Key），
+页面发起的 `/api/**` 请求仍按需附加 `X-API-Key`；鉴权关闭时使用 `demo.run.default-user-id` 作为本地默认用户。
+若开启鉴权（`demo.auth.enabled=true`），接口返回 `401` 时页面会弹出「需要身份凭据」对话框，
+填写 API Key（对应 `demo.auth.api-key`）后仅保存在本机浏览器 `localStorage`，随后自动重试。
+
 ## 目录结构
 
 ```text
@@ -481,19 +510,23 @@ scaffold/
 │   ├── memory/                               # InMemoryRunQueue、InMemoryRunEventLog（仅本地/测试）
 │   ├── queue/                                # RunQueue、RunCommand、处理器与不可用异常
 │   ├── run/                                  # ChatRunService、RunStatus、RunStateMachine
-│   ├── session/                              # SessionRetentionService、RetentionConfiguration
+│   ├── session/                              # ChatSessionService、SessionConfiguration、SessionRetentionService、RetentionConfiguration
 │   ├── sse/RunSseService.java                # SSE 游标校验、重放 + tail、心跳、终态兜底
 │   └── worker/                               # RunWorker、RunLeaseManager、RunReaper、WorkerLifecycle
 ├── kafka/                        # KafkaConfiguration、KafkaRunQueue、KafkaRunEventLog、Topic/分区/初始化
 ├── controller/
 │   ├── advice/GlobalExceptionHandler.java    # 统一错误体 {code, message, traceId}
 │   ├── chat/ChatRunController.java           # Run API / SSE / 取消 / 历史消息
-│   └── chat/dto/                             # HTTP 请求/响应 DTO
+│   ├── chat/ChatSessionController.java       # 会话列表 / 新建 / 删除
+│   ├── chat/ChatPageController.java          # 聊天页面入口（/chat → static/chat.html，/ 重定向）
+│   ├── chat/dto/                             # HTTP 请求/响应 DTO
+│   └── identity/IdentityController.java      # 当前用户信息（/api/me）
 ├── observability/                # TraceFilter、RunMetrics、Micrometer/OTel 装配
 ├── persistence/
 │   ├── config/                   # 数据源与启动校验（缺表快速失败）
 │   ├── message/                  # ConversationMessage、JdbcConversationMessageStore、MessageSql
-│   └── run/                      # AgentRunRecord、JdbcAgentRunStore、AgentRunSql
+│   ├── run/                      # AgentRunRecord、JdbcAgentRunStore、AgentRunSql
+│   └── session/                  # ChatSessionRecord、JdbcChatSessionStore、ChatSessionSql
 ├── runtime/                      # 契约 AgentRuntime/AgentRuntimeEvent、AgentEventMapper、DefaultAgentRuntime、AgentFactory
 └── properties/                   # Agent/Run/Retention/Auth/Observability/Resilience/Compaction 等配置绑定
 ```
@@ -505,6 +538,7 @@ scaffold/
 - `starter/src/main/resources/db/`：数据库初始化脚本（`schema-*.sql`）
 - `starter/src/main/resources/workspace-template/`：工作区模板（AGENTS.md、MEMORY.md、knowledge/、skills/、subagents/、tools.json）
 - `starter/src/main/resources/skills/`：classpath 技能仓库示例
+- `starter/src/main/resources/static/`：内置聊天页面（`chat.html` / `chat.css` / `chat.js`，零构建随 jar 打包）
 - 仓库根 `docker-compose.yml`（仅 Kafka KRaft）、`.env.example`、`scripts/dev-up.sh`：本地依赖编排与启动脚本
 
 ## 组件与代码映射

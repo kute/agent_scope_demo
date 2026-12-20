@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS agent_run (
 CREATE INDEX IF NOT EXISTS idx_agent_run_session_status
   ON agent_run (session_id, status);
 
+-- 会话列表按 (user_id, session_id) 聚合、按最近创建时间倒序，索引用于避免全表扫描。
+CREATE INDEX IF NOT EXISTS idx_agent_run_user_created
+  ON agent_run (user_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_agent_run_status_lease
   ON agent_run (status, lease_until);
 

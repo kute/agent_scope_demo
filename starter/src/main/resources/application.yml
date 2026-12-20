@@ -156,6 +156,14 @@ demo:
     public-paths:
       - /health
       - /actuator/health
+      # 聊天页面静态资源：浏览器加载页面时无法携带 API Key，必须免鉴权；
+      # 页面发起的 /api/** 请求仍由页面按需附加 X-API-Key。
+      - /
+      - /chat
+      - /chat/
+      - /chat.html
+      - /chat.css
+      - /chat.js
 
   # ===== 长任务 Run / Worker / SSE（RunProperties，前缀 demo.run）=====
   # 默认实现使用 Kafka 命令队列与事件日志；单测/本地内存模式可覆盖 queue/event-log=memory。

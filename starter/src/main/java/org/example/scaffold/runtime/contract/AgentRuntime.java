@@ -1,6 +1,8 @@
 package org.example.scaffold.runtime.contract;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /**
  * Agent 运行时门面：上层（Worker、HTTP、演示）只依赖该接口，不直接依赖 {@code HarnessAgent}。
@@ -40,4 +42,18 @@ public interface AgentRuntime {
      * @return 正在执行返回 {@code true}
      */
     boolean isRunning(String runId);
+
+    /**
+     * 执行一次结构化输出调用：把模型输出绑定到给定 JSON Schema 并返回解析结果。
+     *
+     * <p>默认实现抛出 {@link UnsupportedOperationException}，仅支持结构化输出的运行时需覆盖；
+     * 该调用为同步语义，不经过异步 run 队列与 SSE。
+     *
+     * @param command 执行命令
+     * @param schema  目标 JSON Schema（对象类型）
+     * @return 结构化结果；失败时返回错误信号
+     */
+    default Mono<AgentStructuredResult> callStructured(AgentCommand command, JsonNode schema) {
+        return Mono.error(new UnsupportedOperationException("当前运行时未实现结构化输出"));
+    }
 }

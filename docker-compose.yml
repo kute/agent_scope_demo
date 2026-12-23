@@ -1,4 +1,4 @@
-# 本地开发外部依赖编排：仅启动单节点 Kafka（KRaft），SQLite 随应用启动。
+# 本地开发外部依赖编排：启动单节点 Kafka（KRaft）与 Redis，SQLite 随应用启动。
 # 使用方式：
 #   cp .env.example .env
 #   ./scripts/dev-up.sh
@@ -6,7 +6,8 @@
 #   1. 本文件只用于本地开发，单 broker、副本数 1 不可直接用于生产；
 #   2. 生产环境要求 Kafka 集群 >= 3 broker、Topic 副本 >= 3、min.insync.replicas=2、
 #      acks=all，并关闭 broker 自动建 Topic；
-#   3. Kafka 认证凭据只从未提交的 .env / 环境变量注入，禁止写入本文件。
+#   3. Kafka / Redis 认证凭据只从未提交的 .env / 环境变量注入，禁止写入本文件；
+#   4. Redis 用于可选的创建限流、会话状态存储与分布式存储，默认不启用。
 services:
   kafka:
     image: ${KAFKA_IMAGE:-apache/kafka:3.7.1}
@@ -40,6 +41,23 @@ services:
       retries: 20
       start_period: 15s
 
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    container_name: ${REDIS_CONTAINER_NAME:-agent-scope-redis}
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
 volumes:
   kafka-data:
     name: agent-scope-kafka-data
+  redis-data:
+    name: agent-scope-redis-data

@@ -5,6 +5,8 @@ import java.util.Locale;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.common.crypto.SensitiveTextCipher;
+import org.example.scaffold.model.broadcast.ModelConfigBroadcaster;
+import org.example.scaffold.model.broadcast.ModelConfigEvent;
 import org.example.scaffold.model.config.ModelConfig;
 import org.example.scaffold.model.persistence.ModelConfigStore;
 import org.example.scaffold.model.persistence.StoredModelConfig;
@@ -35,6 +37,8 @@ public class ModelConfigService {
     private final SensitiveTextCipher cipher;
     private final ModelProvider modelProvider;
     private final ReloadableModel reloadableModel;
+    /** 配置变更广播器（可选）；为空时不广播。 */
+    private volatile ModelConfigBroadcaster broadcaster;
 
     /** 构造即执行启动加载；配置非法、密文无法解密或表缺失时快速失败。 */
     public ModelConfigService(
@@ -49,6 +53,15 @@ public class ModelConfigService {
         this.modelProvider = modelProvider;
         this.reloadableModel = reloadableModel;
         load(true);
+    }
+
+    /**
+     * 注入配置变更广播器（可选）。
+     *
+     * @param broadcaster 广播器，可为空
+     */
+    public void setBroadcaster(ModelConfigBroadcaster broadcaster) {
+        this.broadcaster = broadcaster;
     }
 
     /** 当前是否已有可用的模型客户端（供入口判断离线模式）。 */
@@ -68,6 +81,14 @@ public class ModelConfigService {
      * 但消息发布、消费确认与重试由具体 MQ 适配层负责。
      */
     public synchronized void refresh() {
+        load(false);
+        publish("REFRESH");
+    }
+
+    /**
+     * 仅刷新本节点模型，不重新广播事件；供 Kafka 广播消费者调用，避免循环广播。
+     */
+    public synchronized void refreshLocal() {
         load(false);
     }
 
@@ -116,6 +137,7 @@ public class ModelConfigService {
             throw e;
         }
         apply(next, "配置已更新");
+        publish("SAVE");
         return currentConfig();
     }
 
@@ -128,7 +150,22 @@ public class ModelConfigService {
             throw e;
         }
         load(false);
+        publish("CLEAR");
         return currentConfig();
+    }
+
+    /** 广播一次配置变更事件；广播失败不阻断本地切换。 */
+    private void publish(String action) {
+        ModelConfigBroadcaster current = broadcaster;
+        if (current == null) {
+            return;
+        }
+        try {
+            current.publish(ModelConfigEvent.now(action));
+        } catch (RuntimeException e) {
+            log.warn("[model] 配置变更广播失败，本地配置已生效：action={}，error={}",
+                    action, e.getClass().getSimpleName());
+        }
     }
 
     /** 加载数据库配置并应用；初始加载与热刷新共用，差异仅在失败日志。 */

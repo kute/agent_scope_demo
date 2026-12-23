@@ -18,6 +18,7 @@ import java.util.Objects;
  *   <li>{@code tool_args}/{@code tool_result}：{@code runId, toolCallId, name, delta}</li>
  *   <li>{@code usage}：{@code runId, usageJson}</li>
  *   <li>{@code confirm_required}：{@code runId, pendingToolCalls}</li>
+ *   <li>{@code external_execution_required}：{@code runId, pendingToolCalls}</li>
  *   <li>{@code run_completed}：{@code runId, status, usage, outputMessageId}</li>
  *   <li>{@code run_failed}：{@code runId, code, message}</li>
  *   <li>{@code run_cancelled}：{@code runId, reason}</li>
@@ -150,6 +151,14 @@ public record RunEvent(
     /** 待人工确认事件（HITL 暂停）：本次 run 正常结束，下一次调用必须携带确认决定。 */
     public static RunEvent confirmRequired(String runId, List<RunPendingToolCall> pendingToolCalls) {
         return new RunEvent(RunEventType.CONFIRM_REQUIRED, runId, null, null,
+                null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, pendingToolCalls);
+    }
+
+    /** 待外部执行事件（外部工具暂停）：本次 run 结束，下一次调用必须携带外部执行结果。 */
+    public static RunEvent externalExecutionRequired(
+            String runId, List<RunPendingToolCall> pendingToolCalls) {
+        return new RunEvent(RunEventType.EXTERNAL_EXECUTION_REQUIRED, runId, null, null,
                 null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null, pendingToolCalls);
     }

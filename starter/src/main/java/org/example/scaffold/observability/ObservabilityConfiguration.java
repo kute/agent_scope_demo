@@ -2,10 +2,13 @@ package org.example.scaffold.observability;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheus.PrometheusConfig;
+import io.micrometer.prometheus.PrometheusMeterRegistry;
 import jakarta.annotation.PostConstruct;
 import org.example.scaffold.common.logging.ReactorLogContext;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,6 +28,21 @@ public class ObservabilityConfiguration {
     @PostConstruct
     void installLogContextPropagation() {
         ReactorLogContext.install();
+    }
+
+    /**
+     * Prometheus 指标注册表：仅在 {@code demo.observability.metrics.prometheus-enabled=true} 时注册，
+     * 配合 Actuator 暴露 {@code /actuator/prometheus}。
+     *
+     * @return PrometheusMeterRegistry
+     */
+    @Bean
+    @ConditionalOnProperty(
+            prefix = "demo.observability.metrics",
+            name = "prometheus-enabled",
+            havingValue = "true")
+    public PrometheusMeterRegistry prometheusMeterRegistry() {
+        return new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
     }
 
     /**

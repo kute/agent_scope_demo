@@ -2,12 +2,19 @@ package org.example.scaffold.runtime;
 
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.harness.agent.DistributedStore;
 import java.util.List;
 import org.example.scaffold.admin.AdminConfigService;
 import org.example.scaffold.admin.CustomRegistryService;
 import org.example.scaffold.component.compaction.CompactionConfiguration;
 import org.example.scaffold.properties.AgentProperties;
 import org.example.scaffold.properties.CompactionProperties;
+import org.example.scaffold.properties.FilesystemProperties;
+import org.example.scaffold.properties.McpProperties;
+import org.example.scaffold.runtime.contract.RequestToolProvider;
+import org.example.scaffold.properties.SkillLearningProperties;
+import org.example.scaffold.properties.ToolGroupProperties;
+import org.example.scaffold.skill.SkillRepositoryRegistry;
 import org.example.scaffold.runtime.contract.AgentBuilderExtension;
 import org.example.scaffold.runtime.contract.AgentRuntime;
 import org.example.scaffold.runtime.contract.MiddlewareExtension;
@@ -55,7 +62,13 @@ public class RuntimeConfiguration {
             ObjectProvider<AdminConfigService> adminConfigProvider,
             ObjectProvider<CustomRegistryService> customRegistryProvider,
             ObjectProvider<WebClient.Builder> webClientBuilderProvider,
-            CompactionProperties compactionProperties) {
+            CompactionProperties compactionProperties,
+            ObjectProvider<FilesystemProperties> filesystemPropertiesProvider,
+            ObjectProvider<DistributedStore> distributedStoreProvider,
+            ObjectProvider<McpProperties> mcpPropertiesProvider,
+            ObjectProvider<SkillRepositoryRegistry> skillRepositoryRegistryProvider,
+            ObjectProvider<SkillLearningProperties> skillLearningPropertiesProvider,
+            ObjectProvider<ToolGroupProperties> toolGroupPropertiesProvider) {
         AgentFactory factory = new AgentFactory(
                 properties,
                 compactionConfiguration,
@@ -71,6 +84,16 @@ public class RuntimeConfiguration {
         // 管理后台自定义工具与技能（数据库）同样在每次创建 Agent 时读取。
         factory.setCustomRegistry(
                 customRegistryProvider.getIfAvailable(), webClientBuilderProvider.getIfAvailable());
+        // 文件系统模式/隔离维度与分布式存储；未配置时保持本地兼容逻辑。
+        factory.setFilesystemConfiguration(
+                filesystemPropertiesProvider.getIfAvailable(),
+                distributedStoreProvider.getIfAvailable());
+        // MCP 配置：启用时在启动期完成转换与校验，未启用时沿用工作区 tools.json。
+        factory.setMcpProperties(mcpPropertiesProvider.getIfAvailable());
+        // 技能市场与技能自学习：市场仓库共享读取，自学习配置在每个 Agent 构建时应用。
+        factory.setSkillRepositoryRegistry(skillRepositoryRegistryProvider.getIfAvailable());
+        factory.setSkillLearningProperties(skillLearningPropertiesProvider.getIfAvailable());
+        factory.setToolGroupProperties(toolGroupPropertiesProvider.getIfAvailable());
         return factory;
     }
 
@@ -106,6 +129,18 @@ public class RuntimeConfiguration {
     }
 
     /**
+     * 创建待外部执行工具查询服务。
+     *
+     * @param agentStateStore 状态存储
+     * @return 待外部执行查询服务
+     */
+    @Bean
+    public PendingExternalExecutionService pendingExternalExecutionService(
+            AgentStateStore agentStateStore) {
+        return new PendingExternalExecutionService(agentStateStore);
+    }
+
+    /**
      * 创建默认运行时门面。
      *
      * @param agentFactory               Agent 工厂
@@ -119,8 +154,15 @@ public class RuntimeConfiguration {
             AgentFactory agentFactory,
             AgentEventMapper agentEventMapper,
             ReActTraceCollector traceCollector,
-            PendingConfirmationService pendingConfirmationService) {
+            PendingConfirmationService pendingConfirmationService,
+            PendingExternalExecutionService pendingExternalExecutionService,
+            ObjectProvider<RequestToolProvider> requestToolProviders) {
         return new DefaultAgentRuntime(
-                agentFactory, agentEventMapper, traceCollector, pendingConfirmationService);
+                agentFactory,
+                agentEventMapper,
+                traceCollector,
+                pendingConfirmationService,
+                pendingExternalExecutionService,
+                requestToolProviders.orderedStream().toList());
     }
 }

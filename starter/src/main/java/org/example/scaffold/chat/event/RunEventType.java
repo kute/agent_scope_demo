@@ -29,6 +29,8 @@ public enum RunEventType {
     USAGE("usage", false),
     /** 工具调用等待人工确认（HITL 暂停）。 */
     CONFIRM_REQUIRED("confirm_required", false),
+    /** 工具调用等待外部执行（外部工具暂停）。 */
+    EXTERNAL_EXECUTION_REQUIRED("external_execution_required", false),
     /** 正常完成终态。 */
     RUN_COMPLETED("run_completed", true),
     /** 失败终态。 */

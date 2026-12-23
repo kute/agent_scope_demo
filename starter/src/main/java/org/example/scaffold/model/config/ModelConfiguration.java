@@ -3,6 +3,7 @@ package org.example.scaffold.model.config;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.common.crypto.SensitiveTextCipher;
+import org.example.scaffold.model.broadcast.ModelConfigBroadcaster;
 import org.example.scaffold.model.persistence.JdbcModelConfigStore;
 import org.example.scaffold.model.persistence.ModelConfigStore;
 import org.example.scaffold.model.provider.ModelProvider;
@@ -11,6 +12,7 @@ import org.example.scaffold.model.runtime.ReloadableModel;
 import org.example.scaffold.model.service.ModelConfigService;
 import org.example.scaffold.properties.ModelCryptoProperties;
 import org.example.scaffold.properties.ModelProperties;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -64,12 +66,15 @@ public class ModelConfiguration {
             ModelConfigStore modelConfigStore,
             SensitiveTextCipher sensitiveTextCipher,
             ModelProvider modelProvider,
-            ReloadableModel agentModel) {
-        return new ModelConfigService(
+            ReloadableModel agentModel,
+            ObjectProvider<ModelConfigBroadcaster> broadcasterProvider) {
+        ModelConfigService service = new ModelConfigService(
                 modelProperties,
                 modelConfigStore,
                 sensitiveTextCipher,
                 modelProvider,
                 agentModel);
+        service.setBroadcaster(broadcasterProvider.getIfAvailable());
+        return service;
     }
 }

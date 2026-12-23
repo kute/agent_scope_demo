@@ -24,4 +24,12 @@ public class AgentStateProperties {
     @Min(0)
     private int contextKeepMessages = 40;
 
+    /**
+     * AgentState 持久化后端：{@code jdbc}（默认，官方 JdbcAgentStateStore）或
+     * {@code redis}（官方 RedisAgentStateStore，需启用 {@code agentscope.redis.enabled=true}）。
+     * 两种实现都会继续套用落库裁剪与权限感知装饰器。
+     */
+    @jakarta.validation.constraints.Pattern(regexp = "jdbc|redis", message = "agentscope.state.store 仅支持 jdbc / redis")
+    private String store = "jdbc";
+
 }

@@ -476,7 +476,8 @@ SSE 需要保持长连接并逐帧下发，部署时需关闭响应缓冲与压�
   决定通过 `POST /api/chat/runs` 的 `confirmations` 提交后恢复执行。刷新或切换会话会按
   `GET /api/chat/sessions/{sessionId}/pending-confirmations` 还原卡片；待确认期间发普通消息会得到明确的
   `CONFIRMATION_REQUIRED` 提示而不会崩溃。暂停状态持久化在 `agentscope_sessions`，重启后依然有效；
-- **权限档位**：输入框工具栏的「权限」下拉可在 **默认询问 / 无需询问 / 完全访问** 三档间切换，按会话持久化、下一次 run 生效；
+- **权限档位**：输入框工具栏的「权限」下拉支持 6 档（**默认询问 / 自动编辑 / 无需询问 / 只读探索 / 无人值守 / 完全访问**），按会话持久化、下一次 run 生效；
+  「自动编辑」自动允许工作目录内文件修改，「只读探索」允许读取并拒绝写入/命令，「无人值守」把需要确认的操作直接拒绝；
   「无需询问」保留禁止规则与工具内置安全检查，「完全访问」连禁止规则也放行（工具内置安全检查仍不可绕过）；切换档位不会隐式处理已经待确认的调用；
 - 流式链路：`POST /api/chat/runs` 创建 run 后，用 `fetch` + `ReadableStream` 订阅 `GET /api/chat/runs/{runId}/stream`，
   消费 `run_started` / `thinking` / `content` / `prompt` / `context` / `tool_start` / `tool_args` / `tool_result` /
@@ -514,6 +515,8 @@ curl -X POST http://localhost:8081/api/chat/runs -H 'Content-Type: application/j
 | `max-file-size` | `10MB` | 单文件上限，超限返回 400 |
 | `max-files-per-message` | `6` | 单条消息附件数上限，超限返回 400 |
 | `inline-text-max-chars` | `20000` | 文本类附件内联进模型输入的截断长度 |
+| `oss.endpoint` / `oss.bucket` / `oss.prefix` | 空 / 空 / `attachments` | `storage=oss` 时的 OSS 端点、Bucket 与对象前缀 |
+| `oss.access-key-id` / `oss.access-key-secret` / `oss.security-token` | 空 | OSS 凭据，只从环境变量或 `application-local.yml` 注入 |
 
 模型输入映射：图片 → `ImageBlock(Base64)`；文本类（`text/*`、JSON/XML/YAML/CSV…）→ 截断后内联；
 其余类型（PDF、Office、压缩包…）→ 只给名称/类型/大小说明。
@@ -522,8 +525,9 @@ curl -X POST http://localhost:8081/api/chat/runs -H 'Content-Type: application/j
 再把 `demo.attachment.storage` 指向该策略名即可（对象存储、NAS、加密落盘等），
 上传 / 预览 / run 解析 / 删除等调用方无需改动。
 
-> 鉴权开启时（`demo.auth.enabled=true`），历史消息中的图片通过 `<img src>` 加载、无法携带 `X-API-Key`，
-> 会加载失败；输入区缩略图使用本地 `objectURL`，不受影响。
+> 鉴权开启时（`demo.auth.enabled=true`），历史消息中的图片由前端通过 `fetch` 携带 `X-API-Key` 拉取后生成
+> `blob:` URL 展示（`<img src>` 无法携带自定义请求头）；输入区缩略图使用本地 `objectURL`，不受影响。
+> 附件存储可切换为阿里云 OSS（`demo.attachment.storage=oss`），元数据仍保存在本地数据库表。
 
 ### 5. 管理后台
 
@@ -572,6 +576,45 @@ URL 仅支持 http/https，工具名不得与内置工具重名，入参 Schema 
 | `GET/PUT` | `/api/admin/permissions` | 权限 |
 | `GET` | `/api/admin/audit/logs?lines=&keyword=` | 审计日志 |
 | `GET` | `/api/admin/metrics` | 指标 |
+
+### 6. 扩展能力与生产化配置
+
+脚手架在保持默认行为不变的前提下，补齐了 AgentScope Java 2.0.5 的官方扩展与生产化能力；所有能力默认关闭或保持兼容默认值，按需在 `application.yml` / 环境变量中开启。
+
+#### 6.1 官方扩展
+
+| 能力 | 配置前缀 | 说明 |
+| - | - | - |
+| MCP 工具 | `demo.agent.mcp.*` | 支持 `stdio` / `sse` / `streamable-http`，由 Harness 管理连接生命周期；支持 allow/deny/strict-allow、工具过滤与注册监听 |
+| RAG 知识库 | `demo.agent.rag.*` | `provider=simple`（内存向量库 + DashScope/OpenAI Embedding）或 `bailian`；`mode=tool` 暴露检索工具，`mode=auto` 每次调用前自动检索注入上下文；可选启动目录导入 |
+| Mem0 长期记忆 | `demo.agent.long-term-memory.*` | 按 userId 有界缓存 Mem0 实例；`mode=record/retrieve/both`，调用前检索注入、结束后记录对话 |
+| 沙箱与文件系统 | `demo.agent.filesystem.*` | 支持 `local` / `docker` / `kubernetes` / `e2b` / `daytona` / `agentrun` / `remote`；统一 `isolation-scope`（默认 `USER` 多租户分桶）；兼容旧 `demo.agent.sandbox-enabled` |
+| 技能市场 | `demo.agent.skills.market.*` | 支持 Git / MySQL / PostgreSQL 官方技能仓库；数据库仓库不自动建表，需先执行 `db/schema-skill-mysql.sql` 或 `db/schema-skill-postgresql.sql` |
+| 技能自学习与整理 | `demo.agent.skills.learning.*` | 技能管理工具、晋升门禁（`reject-all` / `local`）、环境/灰度/白名单过滤；后台整理由长生命周期维护 Agent 承载 |
+| 外部渠道 | `demo.channel.*` | 支持飞书 / 钉钉 / GitHub / GitLab / 企业微信；回调路径 `/api/channels/**` 默认放行（渠道自身验签），启用后由 `GatewayBootstrap` 启动网关 |
+
+#### 6.2 SDK 核心能力
+
+| 能力 | 入口 / 配置 | 说明 |
+| - | - | - |
+| 结构化输出 | `POST /api/chat/structured` | 请求体 `{sessionId, input, schema}`，按 JSON Schema 同步返回 `{runId, replyId, data}`；不进入异步 run 队列与历史消息表 |
+| 模型回退 | `demo.model.fallback.*` | 主模型重试失败后由官方 `fallbackModel` 自动切换；备用模型启动期校验，失败快速失败 |
+| 多模态消息 | 附件上传 + `attachmentIds` | 图片 → `ImageBlock(Base64)`，音频/视频 → `DataBlock(Base64)`，文本类截断内联 |
+| 工具组 | `demo.agent.tool-groups.*` | 按组激活工具，支持 `META` / `SKILL` 组；启用后自动注册 meta 工具 `reset_equipped_tools` |
+| 请求级工具 | `POST /api/chat/runs` 的 `requestTools` | 单次请求携带工具 Schema，经 `RequestToolProvider` 与 `RuntimeContext` 注入，仅本次 run 生效 |
+| 外部执行工具 | `demo.agent.external-tools.enabled=true` | 示例工具 `external_sync` 调用后暂停并推送 `external_execution_required`；下一次请求通过 `externalExecutions` 回填结果恢复 |
+| 内置中间件 | `demo.agent.middleware.final-answer-filter-enabled` | 按配置启用官方最终答案过滤中间件 |
+| 6 档权限模式 | `GET/PUT /api/chat/sessions/{sessionId}/permission-level` | `ask` / `accept_edits` / `auto` / `explore` / `dont_ask` / `full` |
+| Redis 会话与分布式存储 | `agentscope.redis.*` / `agentscope.distributed.*` / `agentscope.state.store=redis` | 共享 `JedisPooled`；支持 Redis 会话状态存储与 `RedisDistributedStore`；`demo.run.rate-limit-backend=redis` 启用多节点滑动窗口限流 |
+| 多租户隔离 | `demo.agent.filesystem.isolation-scope=USER` | 工作区按用户分桶；`remote` 模式依赖分布式存储，`kubernetes` 模式要求 `warm-pool-name` |
+
+#### 6.3 工程化能力
+
+- **Redis 限流**：`docker-compose.yml` 内置 Redis 服务与健康检查；`scripts/dev-up.sh` 等待 Kafka 与 Redis 就绪；`demo.run.rate-limit-backend=redis` 使用 Lua ZSET 滑动窗口，多节点共享配额（需节点时钟同步）。
+- **模型配置多节点广播**：`demo.model.broadcast.enabled=true` 时通过 Kafka 专用 Topic 广播 `SAVE/CLEAR/REFRESH` 轻量事件（不含密钥），各节点使用唯一 consumer group 消费后重读数据库刷新本地模型。
+- **可观测性**：`demo.observability.otel.enabled=true` 启用 OTLP HTTP 导出（`service-name` / `timeout` 可配）；`demo.observability.metrics.prometheus-enabled=true` 注册 `PrometheusMeterRegistry`，配合 Actuator 暴露 `/actuator/prometheus`。
+- **OSS 附件存储**：`demo.attachment.storage=oss` 使用阿里云 OSS SDK 存取删，对象 key 为 `{prefix}/{yyyy-MM-dd}/{attachmentId}{ext}`；凭据只从环境变量或本地忽略文件注入。
+- **新增接口**：`POST /api/chat/structured`、`GET /api/chat/sessions/{sessionId}/pending-external-executions`；`POST /api/chat/runs` 新增可选字段 `requestTools` 与 `externalExecutions`。
 
 ## 目录结构
 
@@ -808,6 +851,7 @@ mvn -pl starter test
 - `ModelConfigurationTest`：Spring 装配启动加载数据库配置、离线启动、缺表快速失败。
 - `ModelProviderTest`：策略选择、自定义策略注册、厂商特有校验、相同配置节点内缓存复用与不同 Provider 实例隔离。
 - `ModelConfigControllerTest`：HTTP 接口查询 / 更新 / 刷新 / 删除、脱敏响应、非法参数 400、离线状态响应。
+- 扩展能力测试：`McpToolsConfigFactoryTest`、`RagComponentsTest`、`LongTermMemoryTest`、`SkillComponentsTest`、`ChannelGatewayLifecycleTest`、`ToolAdvancedTest`、`AgentFactoryToolGroupTest`、`StructuredOutputServiceTest`、`ChatStructuredControllerTest`、`RunInputMetadataCodecExtendedTest`、`ChatRunServiceExtendedTest`、`PermissionLevelSixModesTest`、`RateLimiterTest`、`SandboxFilesystemSpecFactoryTest`、`ModelFallbackAndBroadcastTest`、`OssAttachmentStorageTest`。
 - 异步 run / SSE 测试（默认全部使用内存队列与内存事件日志，不依赖外部 Kafka 或网络）：
   - `RunStateMachineTest`、`JdbcAgentRunStoreTest`、`JdbcConversationMessageStoreTest`：run 状态机、CAS/租约/幂等唯一约束、消息加解密与游标分页；
   - `ChatRunServiceTest`：创建/幂等重放/幂等冲突/单会话活跃 409/活跃上限 429/频率限流 429、入队失败收敛、取消幂等、历史分页与归属校验；

@@ -49,6 +49,11 @@ public class RunProperties {
     @Min(1)
     private int createRateLimitPerMinute = 30;
 
+    /** 创建限流后端：{@code memory}（默认，进程内滑动窗口）或 {@code redis}（跨节点原子限流）。 */
+    @NotBlank
+    @Pattern(regexp = "memory|redis", message = "demo.run.rate-limit-backend 仅支持 memory / redis")
+    private String rateLimitBackend = "memory";
+
     /** 单次输入字符上限。 */
     @Min(1)
     private int maxInputChars = 8000;

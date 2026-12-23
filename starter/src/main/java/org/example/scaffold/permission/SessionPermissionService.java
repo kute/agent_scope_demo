@@ -14,7 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.persistence.PermissionStateStore;
 
 /**
- * 会话级权限档位服务：读取与切换聊天页的「默认询问 / 无需询问 / 完全访问」。
+ * 会话级权限档位服务：读取与切换聊天页的 6 档权限（默认询问 / 自动编辑 / 无需询问 / 只读探索 / 无人值守 / 完全访问）。
  *
  * <p>为什么需要重写规则而不仅是切换模式：AgentScope 的判定顺序是
  * <b>DENY 规则 → ASK 规则 → 工具内置检查 → ALLOW 规则 → BYPASS 兜底 → 默认 ASK</b>，
@@ -26,7 +26,10 @@ import org.example.scaffold.persistence.PermissionStateStore;
  *   <li>{@link ChatPermissionLevel#ASK}：模式 {@code DEFAULT}；ASK / DENY 规则取「会话现有 ∪ 权限模板」，
  *       因此从其他档位切回时模板里的 ASK / DENY 规则会被恢复；</li>
  *   <li>{@link ChatPermissionLevel#AUTO}：模式 {@code BYPASS}；清空 ASK 规则，DENY 规则取「会话现有 ∪ 模板」；</li>
- *   <li>{@link ChatPermissionLevel#FULL}：模式 {@code BYPASS}；清空 ASK 与 DENY 规则。</li>
+ *   <li>{@link ChatPermissionLevel#FULL}：模式 {@code BYPASS}；清空 ASK 与 DENY 规则；</li>
+ *   <li>{@link ChatPermissionLevel#ACCEPT_EDITS}：模式 {@code ACCEPT_EDITS}；保留 ASK / DENY 规则；</li>
+ *   <li>{@link ChatPermissionLevel#EXPLORE}：模式 {@code EXPLORE}；清空 ASK 规则、保留 DENY 规则；</li>
+ *   <li>{@link ChatPermissionLevel#DONT_ASK}：模式 {@code DONT_ASK}；清空 ASK 规则、保留 DENY 规则。</li>
  * </ul>
  *
  * <p>档位本身持久化在权限表的 {@code chat_level} 列（见 {@link PermissionStateStore}）；
@@ -109,10 +112,20 @@ public class SessionPermissionService {
         if (state == null) {
             return ChatPermissionLevel.ASK;
         }
+        PermissionMode mode = state.getMode();
+        if (mode == PermissionMode.ACCEPT_EDITS) {
+            return ChatPermissionLevel.ACCEPT_EDITS;
+        }
+        if (mode == PermissionMode.EXPLORE) {
+            return ChatPermissionLevel.EXPLORE;
+        }
+        if (mode == PermissionMode.DONT_ASK) {
+            return ChatPermissionLevel.DONT_ASK;
+        }
         if (!state.getAskRules().isEmpty()) {
             return ChatPermissionLevel.ASK;
         }
-        if (state.getMode() == PermissionMode.BYPASS) {
+        if (mode == PermissionMode.BYPASS) {
             return state.getDenyRules().isEmpty() ? ChatPermissionLevel.FULL : ChatPermissionLevel.AUTO;
         }
         // 非 BYPASS 且没有 ASK 规则：未命中规则的调用仍会走默认 ASK。
@@ -129,19 +142,28 @@ public class SessionPermissionService {
      */
     static PermissionContextState rewrite(
             PermissionContextState base, PermissionContextState template, ChatPermissionLevel level) {
-        PermissionContextState.Builder builder = PermissionContextState.builder()
-                .mode(level == ChatPermissionLevel.ASK ? PermissionMode.DEFAULT : PermissionMode.BYPASS);
+        PermissionMode mode = switch (level) {
+            case ASK -> PermissionMode.DEFAULT;
+            case AUTO, FULL -> PermissionMode.BYPASS;
+            case ACCEPT_EDITS -> PermissionMode.ACCEPT_EDITS;
+            case EXPLORE -> PermissionMode.EXPLORE;
+            case DONT_ASK -> PermissionMode.DONT_ASK;
+        };
+        PermissionContextState.Builder builder = PermissionContextState.builder().mode(mode);
 
         // 工作目录与 ALLOW 规则始终保留（会话现有 ∪ 模板），避免丢失 HITL 追加的放行规则。
         mergeWorkingDirectories(builder, base, template);
         mergeRules(builder, base, template, RuleTable.ALLOW);
-        if (level == ChatPermissionLevel.ASK) {
-            mergeRules(builder, base, template, RuleTable.ASK);
-            mergeRules(builder, base, template, RuleTable.DENY);
-        } else if (level == ChatPermissionLevel.AUTO) {
-            mergeRules(builder, base, template, RuleTable.DENY);
+        switch (level) {
+            case ASK, ACCEPT_EDITS -> {
+                mergeRules(builder, base, template, RuleTable.ASK);
+                mergeRules(builder, base, template, RuleTable.DENY);
+            }
+            case AUTO, EXPLORE, DONT_ASK -> mergeRules(builder, base, template, RuleTable.DENY);
+            case FULL -> {
+                // FULL：ASK 与 DENY 规则都不写入，等价于全部放行。
+            }
         }
-        // FULL：ASK 与 DENY 规则都不写入，等价于全部放行。
         return builder.build();
     }
 

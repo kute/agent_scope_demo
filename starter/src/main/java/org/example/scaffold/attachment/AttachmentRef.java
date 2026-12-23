@@ -26,6 +26,24 @@ public record AttachmentRef(String id, String name, String mediaType, long size,
         return mediaType.toLowerCase(java.util.Locale.ROOT).startsWith("image/");
     }
 
+    /** 是否为音频。 */
+    public boolean isAudio() {
+        return mediaType.toLowerCase(java.util.Locale.ROOT).startsWith("audio/");
+    }
+
+    /** 是否为视频。 */
+    public boolean isVideo() {
+        return mediaType.toLowerCase(java.util.Locale.ROOT).startsWith("video/");
+    }
+
+    /**
+     * 是否为二进制媒体（图片 / 音频 / 视频）：这类附件需要以 Base64 多模态块注入模型输入，
+     * 而不是按纯文本内容注入。
+     */
+    public boolean isBinaryMedia() {
+        return isImage() || isAudio() || isVideo();
+    }
+
     /** 默认下载地址。 */
     public static String defaultUrl(String id) {
         return "/api/chat/attachments/" + id;

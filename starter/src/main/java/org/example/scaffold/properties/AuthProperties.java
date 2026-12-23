@@ -42,7 +42,7 @@ public class AuthProperties {
 
     /** 免鉴权公开路径白名单，支持 Ant 风格模式。 */
     private List<String> publicPaths =
-            new ArrayList<>(List.of("/health", "/actuator/health"));
+            new ArrayList<>(List.of("/health", "/actuator/health", "/api/channels/**"));
 
     /** 当前配置的 API Key 是否非空，仅用于启动校验与日志，不泄露具体值。 */
     public boolean hasApiKey() {

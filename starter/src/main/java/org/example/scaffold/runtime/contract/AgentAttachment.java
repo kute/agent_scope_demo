@@ -8,7 +8,8 @@ import java.util.Objects;
  *
  * <p>表示方式由上游（Worker）决定，运行时只做映射：
  * <ul>
- *   <li>图片：{@code base64Data} 非空 → 运行时构造 {@code ImageBlock}；</li>
+ *   <li>图片：{@code base64Data} 非空 → 运行时构造 {@code ImageBlock(Base64Source)}；</li>
+ *   <li>音频 / 视频：{@code base64Data} 非空 → 运行时构造 {@code DataBlock(Base64Source)}；</li>
  *   <li>文本类或无法解析的附件：{@code textContent} 非空 → 运行时构造文本块
  *       （文本类为截断后的文件内容，其余为「不支持解析」的说明）。</li>
  * </ul>
@@ -41,9 +42,29 @@ public record AgentAttachment(String name, String mediaType, String base64Data, 
         return mediaType.toLowerCase(Locale.ROOT).startsWith("image/");
     }
 
-    /** 是否带有可用的图片数据。 */
+    /** 是否为音频。 */
+    public boolean isAudio() {
+        return mediaType.toLowerCase(Locale.ROOT).startsWith("audio/");
+    }
+
+    /** 是否为视频。 */
+    public boolean isVideo() {
+        return mediaType.toLowerCase(Locale.ROOT).startsWith("video/");
+    }
+
+    /** 是否为图片、音频或视频等可直接以二进制块送入模型的媒体类型。 */
+    public boolean isBinaryMedia() {
+        return isImage() || isAudio() || isVideo();
+    }
+
+    /** 是否带有可用的图片数据（兼容旧方法）。 */
     public boolean hasImageData() {
         return isImage() && base64Data != null && !base64Data.isBlank();
+    }
+
+    /** 是否带有可用的二进制媒体数据。 */
+    public boolean hasBinaryMediaData() {
+        return isBinaryMedia() && base64Data != null && !base64Data.isBlank();
     }
 
     /** 日志友好字符串：不输出文件名与内容。 */

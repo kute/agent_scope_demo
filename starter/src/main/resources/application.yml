@@ -94,6 +94,23 @@ demo:
     model-name: ${DEMO_MODEL_NAME:qwen-plus}
     base-url: ${DEMO_MODEL_BASE_URL:}
     stream: ${DEMO_MODEL_STREAM:true}
+    # 备用模型：主模型重试仍失败时由官方 fallbackModel 自动切换；敏感 api-key 只从环境变量注入
+    fallback:
+      enabled: ${DEMO_MODEL_FALLBACK_ENABLED:false}
+      provider: ${DEMO_MODEL_FALLBACK_PROVIDER:dashscope}
+      model-name: ${DEMO_MODEL_FALLBACK_MODEL_NAME:qwen-turbo}
+      base-url: ${DEMO_MODEL_FALLBACK_BASE_URL:}
+      api-key: ${DEMO_MODEL_FALLBACK_API_KEY:}
+      stream: true
+      max-retries: 2
+    # 模型配置多节点广播：通过 Kafka 专用 Topic 通知其它节点重读数据库刷新本地模型
+    broadcast:
+      enabled: ${DEMO_MODEL_BROADCAST_ENABLED:false}
+      topic: ${DEMO_MODEL_BROADCAST_TOPIC:agent.model.config.events}
+      group-prefix: ${DEMO_MODEL_BROADCAST_GROUP_PREFIX:agent-model-config-broadcast}
+      retention: 7d
+      partitions: 1
+      replicas: 1
 
   agent:
     name: score-demo-agent
@@ -135,6 +152,160 @@ demo:
       offload-before-compact: ${DEMO_AGENT_COMPACTION_OFFLOAD_BEFORE_COMPACT:true}
       summary-max-chars: ${DEMO_AGENT_COMPACTION_SUMMARY_MAX_CHARS:4000}
 
+    # 文件系统与沙箱（FilesystemProperties，前缀 demo.agent.filesystem）
+    # mode: local / docker / kubernetes / e2b / daytona / agentrun / remote
+    # isolation-scope 默认 USER（多租户按用户分桶）；remote 需要 agentscope.distributed.enabled=true
+    filesystem:
+      mode: ${DEMO_AGENT_FILESYSTEM_MODE:local}
+      isolation-scope: ${DEMO_AGENT_FILESYSTEM_ISOLATION_SCOPE:USER}
+      workspace-root: /workspace
+      docker:
+        image: ${DEMO_AGENT_FILESYSTEM_DOCKER_IMAGE:ubuntu:24.04}
+        memory-size-bytes: 536870912
+        cpu-count: 2
+      kubernetes:
+        namespace: default
+        warm-pool-name: ${DEMO_AGENT_FILESYSTEM_K8S_WARM_POOL:}
+        server-port: 8888
+      e2b:
+        api-key: ${DEMO_AGENT_FILESYSTEM_E2B_API_KEY:}
+        template-id: ${DEMO_AGENT_FILESYSTEM_E2B_TEMPLATE_ID:}
+      daytona:
+        api-key: ${DEMO_AGENT_FILESYSTEM_DAYTONA_API_KEY:}
+        image: python:3.12-slim
+      agentrun:
+        api-key: ${DEMO_AGENT_FILESYSTEM_AGENTRUN_API_KEY:}
+        account-id: ${DEMO_AGENT_FILESYSTEM_AGENTRUN_ACCOUNT_ID:}
+        region: cn-hangzhou
+
+    # MCP 工具接入（McpProperties，前缀 demo.agent.mcp）
+    # 开启后由 Harness 管理 MCP 连接生命周期，覆盖工作区 tools.json；敏感 headers/env 只从环境变量注入
+    mcp:
+      enabled: ${DEMO_AGENT_MCP_ENABLED:false}
+      allow: []
+      deny: []
+      strict-allow: false
+      default-tools-enabled: true
+      servers: {}
+      # 示例（stdio / sse / streamable-http）：
+      # servers:
+      #   amap:
+      #     transport: streamable-http
+      #     url: https://mcp.example.com/mcp
+      #     headers:
+      #       Authorization: Bearer ${MCP_TOKEN:}
+      #   local-py:
+      #     transport: stdio
+      #     command: python
+      #     args: ["mcp_servers/my_server.py"]
+      #     env:
+      #       PYTHONUNBUFFERED: "1"
+
+    # 知识库 RAG（RagProperties，前缀 demo.agent.rag）
+    # provider: simple（内存向量库 + Embedding）/ bailian（阿里云百炼）
+    # mode: tool（暴露检索工具）/ auto（每次调用前自动检索并注入上下文）
+    rag:
+      enabled: ${DEMO_AGENT_RAG_ENABLED:false}
+      provider: ${DEMO_AGENT_RAG_PROVIDER:simple}
+      mode: ${DEMO_AGENT_RAG_MODE:tool}
+      limit: 5
+      score-threshold: 0.5
+      ingest-enabled: false
+      ingest-dir: ${DEMO_AGENT_RAG_INGEST_DIR:}
+      chunk-size: 500
+      chunk-overlap: 50
+      simple:
+        embedding-provider: ${DEMO_AGENT_RAG_SIMPLE_EMBEDDING_PROVIDER:dashscope}
+        embedding-model: ${DEMO_AGENT_RAG_SIMPLE_EMBEDDING_MODEL:text-embedding-v3}
+        dimensions: 1024
+        api-key: ${DEMO_AGENT_RAG_SIMPLE_API_KEY:}
+        base-url: ${DEMO_AGENT_RAG_SIMPLE_BASE_URL:}
+      bailian:
+        access-key-id: ${DEMO_AGENT_RAG_BAILIAN_ACCESS_KEY_ID:}
+        access-key-secret: ${DEMO_AGENT_RAG_BAILIAN_ACCESS_KEY_SECRET:}
+        workspace-id: ${DEMO_AGENT_RAG_BAILIAN_WORKSPACE_ID:}
+        index-id: ${DEMO_AGENT_RAG_BAILIAN_INDEX_ID:}
+        endpoint: ${DEMO_AGENT_RAG_BAILIAN_ENDPOINT:}
+        dense-similarity-top-k: 5
+        sparse-similarity-top-k: 5
+        enable-reranking: false
+        enable-rewrite: false
+
+    # 外部长期记忆（LongTermMemoryProperties，前缀 demo.agent.long-term-memory）
+    # 当前接入 Mem0：按 userId 隔离并缓存实例；mode: record / retrieve / both
+    long-term-memory:
+      enabled: ${DEMO_AGENT_LTM_ENABLED:false}
+      provider: mem0
+      mode: ${DEMO_AGENT_LTM_MODE:both}
+      api-base-url: ${DEMO_AGENT_LTM_API_BASE_URL:http://localhost:8000}
+      api-key: ${DEMO_AGENT_LTM_API_KEY:}
+      api-type: ${DEMO_AGENT_LTM_API_TYPE:platform}
+      agent-name: score-demo-agent
+      timeout: 15s
+      metadata: {}
+      max-user-instances: 256
+      async-record: true
+
+    # 技能市场仓库（SkillMarketProperties，前缀 demo.agent.skills.market）
+    # type: git / mysql / postgresql；数据库仓库不自动建表，需先执行 db/schema-skill-*.sql
+    skills:
+      market:
+        enabled: ${DEMO_AGENT_SKILL_MARKET_ENABLED:false}
+        repositories: []
+        # 示例：
+        # repositories:
+        #   - type: git
+        #     enabled: true
+        #     git:
+        #       remote-url: https://example.com/skills.git
+        #       branch: main
+        #       source-label: company-skills
+        #   - type: mysql
+        #     enabled: false
+        #     mysql:
+        #       url: jdbc:mysql://127.0.0.1:3306/agent_demo?useUnicode=true&characterEncoding=utf8
+        #       username: root
+        #       password: ${SKILL_DB_PASSWORD:}
+        #       skills-table-name: agentscope_skills
+        #       resources-table-name: agentscope_skill_resources
+      # 技能自学习与后台整理（SkillLearningProperties，前缀 demo.agent.skills.learning）
+      learning:
+        enabled: ${DEMO_AGENT_SKILL_LEARNING_ENABLED:false}
+        auto-promote: false
+        security-scan: true
+        drafts-dir: skills/_drafts
+        main-dir: skills
+        environment: ${DEMO_AGENT_SKILL_ENVIRONMENT:dev}
+        promotion-gate: ${DEMO_AGENT_SKILL_PROMOTION_GATE:reject-all}
+        canary-percent: 0
+        allow-list: []
+        curator:
+          enabled: ${DEMO_AGENT_SKILL_CURATOR_ENABLED:false}
+          interval-hours: 168
+          stale-after-days: 30
+          archive-after-days: 90
+          umbrella-pass-mode: DISABLED
+
+    # 工具组（ToolGroupProperties，前缀 demo.agent.tool-groups）：非 basic 组需通过 meta 工具 reset_equipped_tools 激活
+    tool-groups:
+      enabled: true
+      groups: []
+      # 示例：
+      # groups:
+      #   - name: notes
+      #     description: 笔记读写工具组
+      #     active: false
+      #     scope: META
+      #     tools: ["save_note", "list_notes"]
+
+    # 内置中间件（MiddlewareProperties，前缀 demo.agent.middleware）
+    middleware:
+      final-answer-filter-enabled: ${DEMO_AGENT_FINAL_ANSWER_FILTER_ENABLED:false}
+
+    # 外部执行示例工具（demo.agent.external-tools.enabled=true 时注册 external_sync）
+    external-tools:
+      enabled: ${DEMO_AGENT_EXTERNAL_TOOLS_ENABLED:false}
+
     # 运行时韧性（ResilienceProperties，前缀 demo.agent.resilience）
     # 模型/工具调用级超时与重试；任务级重试由 Worker/Reaper 负责，二者互不替代。
     resilience:
@@ -159,6 +330,11 @@ demo:
       enabled: ${DEMO_OBSERVABILITY_OTEL_ENABLED:false}
       endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:}
       headers: {}
+      service-name: ${OTEL_SERVICE_NAME:agent-score-demo}
+      timeout: ${DEMO_OBSERVABILITY_OTEL_TIMEOUT:10s}
+    metrics:
+      # 开启后暴露 /actuator/prometheus（需要 actuator + micrometer-registry-prometheus）
+      prometheus-enabled: ${DEMO_OBSERVABILITY_PROMETHEUS_ENABLED:false}
 
   # ===== 最小鉴权（AuthProperties，前缀 demo.auth）=====
   # 默认关闭以保持本地开发体验；生产必须开启并只从环境变量 / 本地忽略配置注入 api-key。
@@ -173,6 +349,8 @@ demo:
     public-paths:
       - /health
       - /actuator/health
+      # 外部渠道回调：渠道自身完成验签/解密，启用 demo.channel.enabled 时必须放行
+      - /api/channels/**
       # 聊天页面静态资源：浏览器加载页面时无法携带 API Key，必须免鉴权；
       # 页面发起的 /api/** 请求仍由页面按需附加 X-API-Key。
       - /
@@ -209,6 +387,31 @@ demo:
     max-files-per-message: ${DEMO_ATTACHMENT_MAX_FILES_PER_MESSAGE:6}
     # 文本类附件内联进模型输入时的最大字符数，超出截断
     inline-text-max-chars: ${DEMO_ATTACHMENT_INLINE_TEXT_MAX_CHARS:20000}
+    # OSS 存储（storage=oss 时生效；凭据只从环境变量或 application-local.yml 注入）
+    oss:
+      endpoint: ${DEMO_ATTACHMENT_OSS_ENDPOINT:}
+      bucket: ${DEMO_ATTACHMENT_OSS_BUCKET:}
+      prefix: ${DEMO_ATTACHMENT_OSS_PREFIX:attachments}
+      access-key-id: ${DEMO_ATTACHMENT_OSS_ACCESS_KEY_ID:}
+      access-key-secret: ${DEMO_ATTACHMENT_OSS_ACCESS_KEY_SECRET:}
+      security-token: ${DEMO_ATTACHMENT_OSS_SECURITY_TOKEN:}
+
+  # ===== 外部渠道适配（ChannelProperties，前缀 demo.channel）=====
+  # 支持 feishu / dingtalk / github / gitlab / wecom；options 透传平台参数，密钥不要写入仓库。
+  # 启用后回调路径 /api/channels/** 由渠道自身验签，需在 demo.auth.public-paths 白名单中放行。
+  channel:
+    enabled: ${DEMO_CHANNEL_ENABLED:false}
+    channels: []
+    # 示例（飞书）：
+    # channels:
+    #   - id: feishu-main
+    #     type: feishu
+    #     agent-id: main
+    #     options:
+    #       appId: ${FEISHU_APP_ID:}
+    #       appSecret: ${FEISHU_APP_SECRET:}
+    #       verificationToken: ${FEISHU_VERIFICATION_TOKEN:}
+    #       encryptKey: ${FEISHU_ENCRYPT_KEY:}
 
   # ===== 长任务 Run / Worker / SSE（RunProperties，前缀 demo.run）=====
   # 默认实现使用 Kafka 命令队列与事件日志；单测/本地内存模式可覆盖 queue/event-log=memory。
@@ -220,6 +423,8 @@ demo:
     default-user-id: ${DEMO_RUN_DEFAULT_USER_ID:local-user}
     max-active-per-user: ${DEMO_RUN_MAX_ACTIVE_PER_USER:2}
     create-rate-limit-per-minute: ${DEMO_RUN_CREATE_RATE_LIMIT_PER_MINUTE:30}
+    # 创建限流后端：memory（单节点）/ redis（多节点共享滑动窗口，需 agentscope.redis.enabled=true）
+    rate-limit-backend: ${DEMO_RUN_RATE_LIMIT_BACKEND:memory}
     max-input-chars: ${DEMO_RUN_MAX_INPUT_CHARS:8000}
     max-attempts: ${DEMO_RUN_MAX_ATTEMPTS:3}
     run-timeout: ${DEMO_RUN_TIMEOUT:30m}
@@ -276,7 +481,20 @@ agentscope:
     crypto:
       password: ${AGENTSCOPE_MODEL_CRYPTO_PASSWORD:}
       salt: ${AGENTSCOPE_MODEL_CRYPTO_SALT:}
+  # ===== Redis（可选：多节点限流 / 会话状态 / 分布式存储）=====
+  redis:
+    enabled: ${AGENTSCOPE_REDIS_ENABLED:false}
+    uri: ${AGENTSCOPE_REDIS_URI:redis://localhost:6379}
+    key-prefix: ${AGENTSCOPE_REDIS_KEY_PREFIX:agentscope:}
+    key-layout-version: ${AGENTSCOPE_REDIS_KEY_LAYOUT_VERSION:V1}
+    connect-timeout: 2s
+    fail-fast: true
+  distributed:
+    enabled: ${AGENTSCOPE_DISTRIBUTED_ENABLED:false}
+    type: redis
   state:
+    # 状态存储后端：jdbc（默认，AgentState 落数据库）/ redis（需 agentscope.redis.enabled=true）
+    store: ${AGENTSCOPE_STATE_STORE:jdbc}
     # 落库前保留的上下文消息条数（包含 compaction 摘要消息；0 表示关闭裁剪）
     # 默认 40 略高于 Harness 的压缩触发阈值（30 条）；作用是压缩关闭/失败时的持久化兜底
     context-keep-messages: ${AGENTSCOPE_STATE_CONTEXT_KEEP_MESSAGES:40}

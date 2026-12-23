@@ -6,6 +6,7 @@ import io.agentscope.core.permission.PermissionMode;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.extensions.jdbc.dialect.AbstractJdbcDialect;
 import io.agentscope.extensions.jdbc.state.JdbcAgentStateStore;
+import io.agentscope.extensions.redis.state.RedisAgentStateStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +24,7 @@ import org.example.scaffold.persistence.run.JdbcAgentRunStore;
 import org.example.scaffold.persistence.session.ChatSessionStore;
 import org.example.scaffold.persistence.session.JdbcChatSessionStore;
 import org.example.scaffold.properties.AgentStateProperties;
+import org.example.scaffold.properties.ScaffoldRedisProperties;
 import org.example.scaffold.persistence.JdbcPermissionStateStore;
 import org.example.scaffold.persistence.PermissionAwareAgentStateStore;
 import org.example.scaffold.persistence.PermissionStateStore;
@@ -33,6 +35,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import redis.clients.jedis.JedisPooled;
 
 /**
  * 应用装配层：把数据库持久化组件（{@code org.example.scaffold.persistence}）装配成 Spring Bean。
@@ -154,32 +157,67 @@ public class PersistenceConfiguration {
             DataSource dataSource,
             PermissionStateStore permissionStateStore,
             ObjectProvider<PermissionContextState> defaultPermissionProvider,
-            AgentStateProperties stateProperties) {
-        AbstractJdbcDialect dialect = AbstractJdbcDialect.from(dataSource)
-                // 方言构建阶段同样不建表：所有 DDL 归 db/schema-*.sql 管理。
-                .autoCreateTable(false)
-                .build();
-        JdbcAgentStateStore jdbcAgentStateStore;
-        try {
-            jdbcAgentStateStore = new JdbcAgentStateStore(dataSource, dialect, false);
-        } catch (RuntimeException e) {
-            throw new IllegalStateException(
-                    "AgentState 状态表未初始化: " + dialect.sessionStateTableName() + "。" + SCHEMA_HINT,
-                    e);
-        }
+            AgentStateProperties stateProperties,
+            ObjectProvider<JedisPooled> jedisProvider,
+            ObjectProvider<ScaffoldRedisProperties> redisPropertiesProvider) {
+        AgentStateStore delegate = resolveAgentStateStore(
+                dataSource, stateProperties, jedisProvider, redisPropertiesProvider);
         AgentStateStore trimmingStore = new TrimmingAgentStateStore(
-                jdbcAgentStateStore, stateProperties.getContextKeepMessages());
+                delegate, stateProperties.getContextKeepMessages());
         PermissionContextState defaultPermission = defaultPermissionProvider.getIfAvailable(
                 () -> PermissionContextState.builder().mode(PermissionMode.DEFAULT).build());
-        log.info("[persistence] 数据库方言={}，状态表={}，权限表={}，run 表={}，消息表={}，落库保留消息数={}",
-                dialect.getClass().getSimpleName(),
-                dialect.sessionStateTableName(),
+        log.info("[persistence] 状态存储={}，权限表={}，run 表={}，消息表={}，落库保留消息数={}",
+                delegate.getClass().getSimpleName(),
                 PermissionSql.TABLE_NAME,
                 AgentRunSql.TABLE_NAME,
                 MessageSql.TABLE_NAME,
                 stateProperties.getContextKeepMessages());
         return new PermissionAwareAgentStateStore(
                 trimmingStore, permissionStateStore, defaultPermission);
+    }
+
+    /**
+     * 按配置选择 AgentState 底层存储：{@code jdbc}（默认）或 {@code redis}。
+     *
+     * <p>JDBC 模式仍执行表存在校验且不自动建表；Redis 模式需要启用 {@code agentscope.redis.enabled}
+     * 并提供可用客户端，缺失时启动快速失败。
+     */
+    private AgentStateStore resolveAgentStateStore(
+            DataSource dataSource,
+            AgentStateProperties stateProperties,
+            ObjectProvider<JedisPooled> jedisProvider,
+            ObjectProvider<ScaffoldRedisProperties> redisPropertiesProvider) {
+        if ("redis".equalsIgnoreCase(stateProperties.getStore())) {
+            JedisPooled jedis = jedisProvider.getIfAvailable();
+            ScaffoldRedisProperties redis = redisPropertiesProvider.getIfAvailable();
+            if (jedis == null || redis == null || !redis.isEnabled()) {
+                throw new IllegalStateException(
+                        "agentscope.state.store=redis 需要先启用 agentscope.redis.enabled=true 并配置可用 Redis");
+            }
+            String basePrefix = redis.getKeyPrefix() == null ? "" : redis.getKeyPrefix();
+            String keyPrefix = basePrefix.endsWith(":") ? basePrefix + "session:" : basePrefix + ":session:";
+            RedisAgentStateStore.KeyLayoutVersion layout =
+                    RedisAgentStateStore.KeyLayoutVersion.valueOf(redis.getKeyLayoutVersion());
+            log.info("[persistence] AgentState 使用 Redis 存储：keyPrefix={}，keyLayout={}", keyPrefix, layout);
+            return RedisAgentStateStore.builder()
+                    .jedisClient(jedis)
+                    .keyPrefix(keyPrefix)
+                    .keyLayoutVersion(layout)
+                    .build();
+        }
+        AbstractJdbcDialect dialect = AbstractJdbcDialect.from(dataSource)
+                // 方言构建阶段同样不建表：所有 DDL 归 db/schema-*.sql 管理。
+                .autoCreateTable(false)
+                .build();
+        try {
+            log.info("[persistence] 数据库方言={}，状态表={}",
+                    dialect.getClass().getSimpleName(), dialect.sessionStateTableName());
+            return new JdbcAgentStateStore(dataSource, dialect, false);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException(
+                    "AgentState 状态表未初始化: " + dialect.sessionStateTableName() + "。" + SCHEMA_HINT,
+                    e);
+        }
     }
 
     /** 将 {@code jdbc:sqlite:<path>} 中的数据库文件目录提前创建好（仅目录，不建表）。 */

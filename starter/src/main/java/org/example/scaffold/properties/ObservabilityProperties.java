@@ -1,5 +1,6 @@
 package org.example.scaffold.properties;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import lombok.Data;
@@ -21,6 +22,9 @@ public class ObservabilityProperties {
     /** OTel 相关配置，默认关闭。 */
     private Otel otel = new Otel();
 
+    /** 指标导出配置。 */
+    private Metrics metrics = new Metrics();
+
     /** Trace 配置。 */
     @Data
     public static class Trace {
@@ -41,5 +45,19 @@ public class ObservabilityProperties {
 
         /** OTLP 请求头，敏感，仅从环境变量或本地忽略文件注入。 */
         private Map<String, String> headers = new HashMap<>();
+
+        /** OTEL 服务名，写入 span 的 service.name 资源属性。 */
+        private String serviceName = "agentscope-scaffold";
+
+        /** 导出超时。 */
+        private Duration timeout = Duration.ofSeconds(10);
+    }
+
+    /** 指标配置。 */
+    @Data
+    public static class Metrics {
+
+        /** 是否注册 Prometheus MeterRegistry 并暴露 /actuator/prometheus（默认关闭）。 */
+        private boolean prometheusEnabled = false;
     }
 }

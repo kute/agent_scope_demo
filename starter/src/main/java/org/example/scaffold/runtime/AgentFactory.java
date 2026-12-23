@@ -7,18 +7,21 @@ import io.agentscope.core.skill.repository.ClasspathSkillRepository;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.Toolkit;
+import io.agentscope.harness.agent.DistributedStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.spec.LocalFilesystemSpec;
 import io.agentscope.harness.agent.memory.MemoryConfig;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerFilesystemSpec;
 import io.agentscope.harness.agent.workspace.LocalFsMode;
+import io.agentscope.harness.agent.tools.ToolsConfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,8 +32,27 @@ import org.example.scaffold.admin.CustomRegistryService;
 import org.example.scaffold.admin.CustomToolDefinition;
 import org.example.scaffold.component.compaction.CompactionConfiguration;
 import org.example.scaffold.component.tools.HttpAgentTool;
+import org.example.scaffold.filesystem.SandboxFilesystemSpecFactory;
 import org.example.scaffold.properties.AgentProperties;
+import org.example.scaffold.properties.FilesystemProperties;
 import org.example.scaffold.properties.CompactionProperties;
+import org.example.scaffold.properties.McpProperties;
+import org.example.scaffold.properties.SkillLearningProperties;
+import org.example.scaffold.properties.ToolGroupProperties;
+import io.agentscope.core.tool.ToolGroupScope;
+import org.example.scaffold.component.mcp.McpToolsConfigFactory;
+import org.example.scaffold.skill.CompositeSkillRepository;
+import org.example.scaffold.skill.SkillRepositoryRegistry;
+import io.agentscope.harness.agent.skill.curator.AllowListFilter;
+import io.agentscope.harness.agent.skill.curator.CanaryFilter;
+import io.agentscope.harness.agent.skill.curator.CompositeFilter;
+import io.agentscope.harness.agent.skill.curator.EnvironmentFilter;
+import io.agentscope.harness.agent.skill.curator.LocalApprovalGate;
+import io.agentscope.harness.agent.skill.curator.RejectAllGate;
+import io.agentscope.harness.agent.skill.curator.SkillCuratorConfig;
+import io.agentscope.harness.agent.skill.curator.SkillPromotionGate;
+import io.agentscope.harness.agent.skill.curator.SkillVisibilityFilter;
+import io.agentscope.harness.agent.tool.SkillManageConfig;
 import org.example.scaffold.runtime.contract.AgentBuilderExtension;
 import org.example.scaffold.runtime.contract.AgentCommand;
 import org.example.scaffold.runtime.contract.MiddlewareExtension;
@@ -76,6 +98,20 @@ public class AgentFactory {
     private volatile CompactionProperties compactionProperties;
     /** 覆盖后的压缩配置缓存，键为「触发条数:保留条数」。 */
     private volatile Map<String, CompactionConfiguration> overrideCompactionCache = Map.of();
+    /** 可选的文件系统规格工厂：启用后按统一配置选择本地/远程/各沙箱后端并应用隔离维度。 */
+    private volatile SandboxFilesystemSpecFactory filesystemSpecFactory;
+    /** 可选的分布式存储：为 Harness 提供共享工作区 BaseStore、快照与并发锁。 */
+    private volatile DistributedStore distributedStore;
+    /** 可选的 MCP 工具配置：开启后覆盖工作区 tools.json 并由 Harness 管理 MCP 连接生命周期。 */
+    private volatile ToolsConfig mcpToolsConfig;
+    /** MCP 服务注册监听器：仅在启用 MCP 配置时挂载。 */
+    private volatile io.agentscope.harness.agent.tools.McpServerRegistrationListener mcpRegistrationListener;
+    /** 技能市场仓库注册表（可选）：提供 Git / MySQL / PostgreSQL 技能仓库。 */
+    private volatile SkillRepositoryRegistry skillRepositoryRegistry;
+    /** 技能自学习配置（可选）：启用技能管理工具、晋升门禁与可见性过滤。 */
+    private volatile SkillLearningProperties skillLearningProperties;
+    /** 工具组配置（可选）：按组激活工具，支持 meta 工具 reset_equipped_tools 动态切换。 */
+    private volatile ToolGroupProperties toolGroupProperties;
 
     /**
      * 创建 Agent 工厂。
@@ -144,6 +180,72 @@ public class AgentFactory {
     }
 
     /**
+     * 注入文件系统与分布式存储配置（可选）。
+     *
+     * <p>启动时立即校验模式与依赖组合（例如 remote 模式必须有分布式存储），校验失败快速失败。
+     *
+     * @param filesystemProperties 文件系统配置，可为空（为空时保留原有本地/Docker 兼容逻辑）
+     * @param distributedStore 分布式存储，可为空
+     */
+    public void setFilesystemConfiguration(
+            FilesystemProperties filesystemProperties, DistributedStore distributedStore) {
+        this.distributedStore = distributedStore;
+        if (filesystemProperties == null) {
+            this.filesystemSpecFactory = null;
+            return;
+        }
+        SandboxFilesystemSpecFactory factory = new SandboxFilesystemSpecFactory(
+                filesystemProperties, properties, distributedStore);
+        factory.validate();
+        this.filesystemSpecFactory = factory;
+    }
+
+    /**
+     * 注入 MCP 工具配置（可选）：立即校验并转换，非法配置在启动期快速失败。
+     *
+     * @param mcpProperties MCP 配置，可为空或未启用
+     */
+    public void setMcpProperties(McpProperties mcpProperties) {
+        if (mcpProperties == null || !mcpProperties.isEnabled()) {
+            this.mcpToolsConfig = null;
+            this.mcpRegistrationListener = null;
+            return;
+        }
+        this.mcpToolsConfig = McpToolsConfigFactory.build(mcpProperties);
+        this.mcpRegistrationListener = McpToolsConfigFactory.loggingListener();
+    }
+
+    /**
+     * 注入技能市场仓库注册表（可选）。
+     *
+     * @param skillRepositoryRegistry 技能仓库注册表，可为空
+     */
+    public void setSkillRepositoryRegistry(SkillRepositoryRegistry skillRepositoryRegistry) {
+        this.skillRepositoryRegistry = skillRepositoryRegistry;
+    }
+
+    /**
+     * 注入技能自学习配置（可选）。
+     *
+     * @param skillLearningProperties 技能学习配置，可为空
+     */
+    public void setSkillLearningProperties(SkillLearningProperties skillLearningProperties) {
+        this.skillLearningProperties = skillLearningProperties;
+    }
+
+    /**
+     * 注入工具组配置（可选）。
+     *
+     * @param toolGroupProperties 工具组配置，可为空
+     */
+    public void setToolGroupProperties(ToolGroupProperties toolGroupProperties) {
+        if (toolGroupProperties != null) {
+            validateToolGroups(toolGroupProperties);
+        }
+        this.toolGroupProperties = toolGroupProperties;
+    }
+
+    /**
      * 创建一次执行所需的独立 Agent。
      *
      * <p>该方法不做会话并发控制；同一会话/同一 run 的互斥由 {@code DefaultAgentRuntime} 负责。
@@ -152,6 +254,20 @@ public class AgentFactory {
      * @return 新建的 HarnessAgent
      */
     public HarnessAgent create(AgentCommand command) {
+        return buildAgent(command, false);
+    }
+
+    /**
+     * 创建长生命周期维护用 Agent（例如技能后台整理）：仅在启用技能后台整理时由生命周期组件调用。
+     *
+     * @param command 用于日志上下文的执行命令
+     * @return 新建的 HarnessAgent
+     */
+    public HarnessAgent createMaintenanceAgent(AgentCommand command) {
+        return buildAgent(command, true);
+    }
+
+    private HarnessAgent buildAgent(AgentCommand command, boolean maintenanceMode) {
         ensureWorkspace();
 
         // 每个 Agent 使用独立 Toolkit，避免工具注册互相污染。
@@ -171,11 +287,18 @@ public class AgentFactory {
                 .workspace(workspace)
                 .maxContextTokens(properties.getMaxContextTokens());
 
+        if (distributedStore != null) {
+            builder.distributedStore(distributedStore);
+        }
         applyCompaction(builder);
         applyMemory(builder);
-        applySkills(builder);
+        applySkills(builder, maintenanceMode);
         applyPlanMode(builder);
         applyFilesystem(builder);
+        applyMcpTools(builder);
+        if (hasToolGroups()) {
+            builder.enableMetaTool(true);
+        }
 
         // 子 Agent 关闭时显式禁用；开启时由 Extension 追加声明。
         if (!properties.isSubagentsEnabled()) {
@@ -267,20 +390,100 @@ public class AgentFactory {
             extension.register(all);
         }
         registerCustomTools(all);
-        if (disabled.isEmpty()) {
-            return all;
+        Toolkit toolkit = all;
+        if (!disabled.isEmpty()) {
+            toolkit = new Toolkit();
+            for (String name : all.getToolNames()) {
+                if (disabled.contains(name)) {
+                    continue;
+                }
+                AgentTool tool = all.getTool(name);
+                if (tool != null) {
+                    toolkit.registerAgentTool(tool);
+                }
+            }
         }
-        Toolkit toolkit = new Toolkit();
-        for (String name : all.getToolNames()) {
-            if (disabled.contains(name)) {
+        applyToolGroups(toolkit);
+        return toolkit;
+    }
+
+    /** 判断是否启用了非空的工具组配置。 */
+    private boolean hasToolGroups() {
+        ToolGroupProperties groups = toolGroupProperties;
+        return groups != null && groups.isEnabled()
+                && groups.getGroups() != null && !groups.getGroups().isEmpty();
+    }
+
+    /** 启动期校验工具组配置，避免运行期出现重复/非法组名。 */
+    private static void validateToolGroups(ToolGroupProperties properties) {
+        if (properties.getGroups() == null) {
+            return;
+        }
+        Set<String> names = new HashSet<>();
+        for (ToolGroupProperties.Group group : properties.getGroups()) {
+            if (group == null) {
+                throw new IllegalArgumentException("工具组配置不能为空");
+            }
+            String name = group.getName();
+            if (name == null || name.isBlank()) {
+                throw new IllegalArgumentException("工具组名称不能为空");
+            }
+            if ("basic".equalsIgnoreCase(name.trim())) {
+                throw new IllegalArgumentException("工具组名称不能使用保留名 basic");
+            }
+            if (!names.add(name.trim())) {
+                throw new IllegalArgumentException("工具组名称重复：" + name);
+            }
+            String scope = group.getScope() == null ? "META" : group.getScope().trim().toUpperCase();
+            if (!"META".equals(scope) && !"SKILL".equals(scope)) {
+                throw new IllegalArgumentException(
+                        "工具组 " + name + " 的 scope 仅支持 META / SKILL");
+            }
+            if ("SKILL".equals(scope) && (group.getSkillName() == null || group.getSkillName().isBlank())) {
+                throw new IllegalArgumentException("SKILL 工具组 " + name + " 必须配置 skill-name");
+            }
+        }
+    }
+
+    /** 把工具组配置应用到本次 Toolkit：缺失的工具名记录告警并跳过，避免影响主流程。 */
+    private void applyToolGroups(Toolkit toolkit) {
+        if (!hasToolGroups()) {
+            return;
+        }
+        for (ToolGroupProperties.Group group : toolGroupProperties.getGroups()) {
+            String name = group.getName().trim();
+            String description = group.getDescription() == null ? "" : group.getDescription();
+            String scope = group.getScope() == null ? "META" : group.getScope().trim().toUpperCase();
+            try {
+                if ("SKILL".equals(scope)) {
+                    toolkit.createSkillToolGroup(name, description, group.isActive(), group.getSkillName());
+                } else {
+                    toolkit.createToolGroup(name, description, group.isActive());
+                }
+            } catch (RuntimeException e) {
+                log.warn("[tool-group] 创建工具组失败，已跳过：name={}，error={}",
+                        name, e.getClass().getSimpleName());
                 continue;
             }
-            AgentTool tool = all.getTool(name);
-            if (tool != null) {
-                toolkit.registerAgentTool(tool);
+            if (group.getTools() != null) {
+                for (String toolName : group.getTools()) {
+                    if (toolName == null || toolName.isBlank()) {
+                        continue;
+                    }
+                    if (toolkit.getTool(toolName) == null) {
+                        log.warn("[tool-group] 工具组引用了不存在的工具，已跳过：group={}，tool={}",
+                                name, toolName);
+                        continue;
+                    }
+                    try {
+                        toolkit.addToolToGroup(name, toolName);
+                    } catch (RuntimeException e) {
+                        log.warn("[tool-group] 工具加入工具组失败：group={}，tool={}，error={}",
+                                name, toolName, e.getClass().getSimpleName());
+                    }
+                }
             }
         }
-        return toolkit;
     }
 
     /** 把数据库中已启用的自定义 HTTP 工具注册进工具集；单条失败不影响其它工具。 */
@@ -317,22 +520,75 @@ public class AgentFactory {
                 .build());
     }
 
-    /** 应用技能仓库配置（内置 classpath 技能 + 管理页数据库技能；管理后台可按名称取消挂载）。 */
-    private void applySkills(HarnessAgent.Builder builder) {
+    /** 应用技能仓库与技能自学习配置（内置 classpath + 技能市场 + 管理页数据库技能；管理后台可按名称取消挂载）。 */
+    private void applySkills(HarnessAgent.Builder builder, boolean maintenanceMode) {
         if (!properties.isSkillsEnabled()) {
             return;
         }
         try {
-            ClasspathSkillRepository repository = new ClasspathSkillRepository("skills");
+            ClasspathSkillRepository classpath = new ClasspathSkillRepository("skills");
+            List<AgentSkillRepository> repositories = new ArrayList<>();
+            repositories.add(classpath);
+            SkillRepositoryRegistry market = skillRepositoryRegistry;
+            if (market != null && !market.repositories().isEmpty()) {
+                repositories.addAll(market.repositories());
+            }
+            AgentSkillRepository base = repositories.size() == 1
+                    ? repositories.get(0)
+                    : new CompositeSkillRepository(repositories);
             AdminConfigService admin = adminConfigService;
             Set<String> disabled = admin == null ? Set.of() : admin.disabledSkills();
-            AgentSkillRepository delegate = withDatabaseSkills(repository);
+            AgentSkillRepository delegate = withDatabaseSkills(base);
             builder.skillRepository(disabled.isEmpty()
                     ? delegate
                     : new FilteredAgentSkillRepository(delegate, disabled));
+            applySkillLearning(builder, maintenanceMode);
         } catch (IOException e) {
             throw new IllegalStateException("加载 classpath 技能仓库失败", e);
         }
+    }
+
+    /** 应用技能自学习配置：技能管理工具、晋升门禁、环境/灰度/白名单过滤；后台整理只挂在维护 Agent 上。 */
+    private void applySkillLearning(HarnessAgent.Builder builder, boolean maintenanceMode) {
+        SkillLearningProperties learning = skillLearningProperties;
+        if (learning == null || !learning.isEnabled()) {
+            return;
+        }
+        builder.enableSkillManageTool(SkillManageConfig.builder()
+                .autoPromote(learning.isAutoPromote())
+                .securityScan(learning.isSecurityScan())
+                .draftsDir(learning.getDraftsDir())
+                .mainDir(learning.getMainDir())
+                .build());
+        SkillPromotionGate gate = "local".equalsIgnoreCase(learning.getPromotionGate())
+                ? new LocalApprovalGate()
+                : new RejectAllGate();
+        builder.enableSkillPromotionGate(gate, buildVisibilityFilter(learning));
+        builder.environment(learning.getEnvironment());
+        SkillLearningProperties.Curator curator = learning.getCurator();
+        if (maintenanceMode && curator != null && curator.isEnabled()) {
+            builder.enableSkillCurator(SkillCuratorConfig.builder()
+                    .enabled(true)
+                    .intervalHours(curator.getIntervalHours())
+                    .staleAfterDays(curator.getStaleAfterDays())
+                    .archiveAfterDays(curator.getArchiveAfterDays())
+                    .umbrellaPassMode(SkillCuratorConfig.UmbrellaPassMode.valueOf(
+                            curator.getUmbrellaPassMode()))
+                    .build());
+        }
+    }
+
+    private SkillVisibilityFilter buildVisibilityFilter(SkillLearningProperties learning) {
+        List<SkillVisibilityFilter> filters = new ArrayList<>();
+        filters.add(new EnvironmentFilter(learning.getEnvironment(), null));
+        if (learning.getAllowList() != null && !learning.getAllowList().isEmpty()) {
+            filters.add(new AllowListFilter(
+                    Set.copyOf(learning.getAllowList()), null));
+        }
+        if (learning.getCanaryPercent() > 0) {
+            filters.add(new CanaryFilter(learning.getCanaryPercent(), null));
+        }
+        return filters.size() == 1 ? filters.get(0) : new CompositeFilter(filters);
     }
 
     /** 存在已启用的数据库技能时，合并成「内置 + 数据库」仓库（同名以数据库版本为准）。 */
@@ -361,12 +617,17 @@ public class AgentFactory {
                 .allowShellInPlanMode(false)
                 // 任务清单（todo_write），常与计划模式配合。
                 .enableTaskList()
-                // meta 工具（如 reset_tools）。
+                // meta 工具（如 reset_equipped_tools）。
                 .enableMetaTool(true);
     }
 
-    /** 应用本地文件系统或 Docker 沙箱配置。 */
+    /** 应用文件系统配置：优先使用统一规格工厂，未配置时保留原有本地/Docker 兼容逻辑。 */
     private void applyFilesystem(HarnessAgent.Builder builder) {
+        SandboxFilesystemSpecFactory factory = filesystemSpecFactory;
+        if (factory != null) {
+            factory.apply(builder, workspace);
+            return;
+        }
         if (properties.isSandboxEnabled()) {
             // Docker 沙箱：所有文件操作与 shell 都在隔离容器内执行，宿主机不受影响。
             // 注意：子类特有方法必须在基类方法 isolationScope(...) 之前调用，否则链式返回类型会丢失。
@@ -391,6 +652,19 @@ public class AgentFactory {
                 .executeTimeoutSeconds(60)
                 .maxOutputBytes(50_000));
         log.info("[filesystem] 模式=local（workspace={}）", workspace);
+    }
+
+    /** 应用 MCP 工具配置：启用后由 Harness 负责建立连接、注册工具并在关闭时释放客户端。 */
+    private void applyMcpTools(HarnessAgent.Builder builder) {
+        ToolsConfig config = mcpToolsConfig;
+        if (config == null) {
+            return;
+        }
+        builder.toolsConfig(config);
+        var listener = mcpRegistrationListener;
+        if (listener != null) {
+            builder.mcpServerRegistrationListener(listener);
+        }
     }
 
     /** 确保工作区只初始化一次；初始化失败直接抛出，避免后续 Agent 在残缺工作区运行。 */

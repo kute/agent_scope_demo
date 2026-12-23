@@ -6,6 +6,7 @@ import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.properties.AttachmentProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,8 +34,16 @@ public class AttachmentConfiguration {
     /** 默认本地存储策略；容器中已存在其它策略 Bean 时不注册。 */
     @Bean
     @ConditionalOnMissingBean(AttachmentStorage.class)
+    @ConditionalOnProperty(prefix = "demo.attachment", name = "storage", havingValue = "local", matchIfMissing = true)
     public AttachmentStorage localFileAttachmentStorage(AttachmentProperties properties) {
         return new LocalFileAttachmentStorage(properties.getLocalDir());
+    }
+
+    /** OSS 存储策略：仅当 {@code demo.attachment.storage=oss} 时注册并校验必要配置。 */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(prefix = "demo.attachment", name = "storage", havingValue = "oss")
+    public AttachmentStorage ossAttachmentStorage(AttachmentProperties properties) {
+        return new OssAttachmentStorage(properties);
     }
 
     /** 附件业务服务：按配置选中存储策略。 */

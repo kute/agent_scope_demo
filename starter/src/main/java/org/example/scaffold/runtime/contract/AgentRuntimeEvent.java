@@ -21,6 +21,7 @@ public sealed interface AgentRuntimeEvent
                 AgentRuntimeEvent.ToolResult,
                 AgentRuntimeEvent.Usage,
                 AgentRuntimeEvent.ConfirmRequired,
+                AgentRuntimeEvent.ExternalExecutionRequired,
                 AgentRuntimeEvent.End,
                 AgentRuntimeEvent.Error {
 
@@ -46,6 +47,8 @@ public sealed interface AgentRuntimeEvent
         USAGE,
         /** 工具调用等待人工确认（HITL 暂停）。 */
         CONFIRM_REQUIRED,
+        /** 工具调用等待外部执行（外部工具暂停）。 */
+        EXTERNAL_EXECUTION_REQUIRED,
         END,
         ERROR
     }
@@ -255,6 +258,24 @@ public sealed interface AgentRuntimeEvent
         @Override
         public Kind kind() {
             return Kind.CONFIRM_REQUIRED;
+        }
+    }
+
+    /**
+     * 工具调用等待外部执行（外部执行工具暂停）。
+     *
+     * <p>收到该事件后本次 run 结束；下次调用必须携带对应的外部执行结果才能恢复。
+     *
+     * @param runId   运行标识
+     * @param replyId SDK 请求回复标识，可为空
+     * @param pending 等待外部执行的工具调用摘要
+     */
+    record ExternalExecutionRequired(
+            String runId, String replyId, List<AgentPendingToolCall> pending)
+            implements AgentRuntimeEvent {
+        @Override
+        public Kind kind() {
+            return Kind.EXTERNAL_EXECUTION_REQUIRED;
         }
     }
 

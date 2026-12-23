@@ -15,12 +15,14 @@
  *   GET    /api/chat/attachments/{attachmentId}    读取附件字节（缩略图 / 历史展示）
  *   DELETE /api/chat/attachments/{attachmentId}    删除尚未发送的附件
  *   GET    /api/chat/sessions/{sessionId}/pending-confirmations  会话中等待人工确认的工具调用
+ *   GET    /api/chat/sessions/{sessionId}/pending-external-executions 会话中等待外部执行的工具调用
  *   GET    /api/chat/sessions/{sessionId}/permission-level        会话当前权限档位与可选档位
- *   PUT    /api/chat/sessions/{sessionId}/permission-level        切换权限档位（ask / auto / full）
+ *   PUT    /api/chat/sessions/{sessionId}/permission-level        切换权限档位
+ *          （ask / accept_edits / auto / explore / dont_ask / full）
  *
  * SSE 事件：run_started / thinking / content / tool_start / tool_end /
  *          prompt / context / tool_args / tool_result / usage / confirm_required /
- *          run_completed / run_failed / run_cancelled（后三者为终态）。
+ *          external_execution_required / run_completed / run_failed / run_cancelled（后三者为终态）。
  *
  * 思考过程展示：prompt（提示词注入）、context（历史消息注入与可用工具）、
  * tool_args / tool_result（工具入参与结果）与 thinking 一起组成「思考过程」折叠面板，默认折叠。
@@ -75,7 +77,7 @@
     tokens: {},
     /** 出现过失败终态的会话，用于列表标记 */
     failedSessions: new Set(),
-    /** sessionId -> 权限档位（ask / auto / full） */
+    /** sessionId -> 权限档位（ask / accept_edits / auto / explore / dont_ask / full） */
     permissionLevels: {},
     /** 服务端返回的可选档位（含名称与说明），用于渲染选择器 */
     permissionLevelOptions: [],
@@ -86,6 +88,8 @@
     pendingDelete: null,
     /** 当前线程渲染对应的会话，用于判断是否需要整体重建 */
     renderedSessionId: undefined,
+    /** 鉴权图片通过 fetch 拉取生成的 blob URL，切换会话时统一回收 */
+    authBlobUrls: new Set(),
   };
 
   /** 消息 id -> DOM 元素，用于流式增量更新。 */
@@ -203,6 +207,36 @@
     if (response.status === 204) return null;
     const contentType = response.headers.get('content-type') || '';
     return contentType.includes('application/json') ? response.json() : null;
+  }
+
+  /** 释放此前为鉴权附件创建的 blob URL。 */
+  function revokeAuthBlobUrls() {
+    state.authBlobUrls.forEach((url) => URL.revokeObjectURL(url));
+    state.authBlobUrls.clear();
+  }
+
+  /**
+   * 加载需要鉴权的附件图片：浏览器 img 标签不会携带 X-API-Key，
+   * 因此改为 fetch + 认证头拉取字节，再生成 blob URL 赋给图片。
+   */
+  async function loadAuthenticatedImage(image, url) {
+    if (!state.apiKey) {
+      image.src = url;
+      return;
+    }
+    const response = await fetch(url, { headers: authHeaders({ Accept: 'image/*,*/*' }) });
+    if (response.status === 401) {
+      openApiKeyModal();
+      return;
+    }
+    if (!response.ok) {
+      image.alt = (image.alt || '图片') + '（加载失败）';
+      return;
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    state.authBlobUrls.add(objectUrl);
+    image.src = objectUrl;
   }
 
   function buildError(code, message, status, details) {
@@ -392,7 +426,7 @@
     }
   }
 
-  // ========== 权限档位（默认询问 / 无需询问 / 完全访问） ==========
+  // ========== 权限档位（默认询问 / 自动编辑 / 无需询问 / 只读探索 / 无人值守 / 完全访问） ==========
 
   /** 按服务端返回的档位列表重建下拉选项，保留当前选中值。 */
   function renderPermissionLevelOptions(levels) {
@@ -1643,6 +1677,7 @@
       closeSidebar();
       return;
     }
+    revokeAuthBlobUrls();
     state.activeSessionId = sessionId;
     rememberSession(sessionId);
     closeSidebar();
@@ -1674,6 +1709,7 @@
       showError('当前会话仍在生成中，请先停止或等待完成');
       return;
     }
+    revokeAuthBlobUrls();
     state.activeSessionId = null;
     rememberSession(null);
     closeSidebar();
@@ -1905,10 +1941,16 @@
       const source = item.previewUrl || item.url;
       if (isImageAttachment(item) && source) {
         const image = createElement('img', 'msg-attachment-img');
-        image.src = source;
         image.alt = item.name || '图片';
         image.loading = 'lazy';
         container.append(image);
+        if (!item.previewUrl && state.apiKey && String(source).startsWith('/api/chat/attachments/')) {
+          loadAuthenticatedImage(image, source).catch(() => {
+            image.alt = (image.alt || '图片') + '（加载失败）';
+          });
+        } else {
+          image.src = source;
+        }
       } else {
         const link = createElement(
           'a',

@@ -6,6 +6,7 @@ import io.agentscope.core.event.AgentStartEvent;
 import io.agentscope.core.event.ExceedMaxItersEvent;
 import io.agentscope.core.event.HintBlockEvent;
 import io.agentscope.core.event.ModelCallEndEvent;
+import io.agentscope.core.event.RequireExternalExecutionEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
@@ -130,6 +131,10 @@ public class AgentEventMapper {
                     runId,
                     "MAX_ITERS_EXCEEDED",
                     "已达到最大迭代次数（" + maxIters.getCurrentIter() + "/" + maxIters.getMaxIters() + "）"));
+        }
+        if (event instanceof RequireExternalExecutionEvent external) {
+            return Optional.of(new AgentRuntimeEvent.ExternalExecutionRequired(
+                    runId, external.getReplyId(), PendingToolCalls.toContract(external.getToolCalls())));
         }
         if (event instanceof RequireUserConfirmEvent confirm) {
             // 权限决策为 ASK：Agent 暂停并等待人工确认，状态已持久化到 AgentStateStore。

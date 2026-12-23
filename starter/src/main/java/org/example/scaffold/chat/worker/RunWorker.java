@@ -372,7 +372,7 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
     /** 把已解析附件转换为运行时载荷。 */
     private AgentAttachment toAgentAttachment(AttachmentService.ResolvedAttachment resolved) {
         AttachmentRef ref = resolved.ref();
-        if (ref.isImage()) {
+        if (ref.isBinaryMedia()) {
             return new AgentAttachment(
                     ref.name(),
                     ref.mediaType(),
@@ -428,7 +428,9 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
                 inputMessage.content(),
                 active.traceId,
                 attachments,
-                RunInputMetadataCodec.decodeConfirmations(inputMessage.metadataJson()));
+                RunInputMetadataCodec.decodeConfirmations(inputMessage.metadataJson()),
+                RunInputMetadataCodec.decodeRequestTools(inputMessage.metadataJson()),
+                RunInputMetadataCodec.decodeExternalExecutions(inputMessage.metadataJson()));
 
         publishStarted(active);
 
@@ -653,6 +655,15 @@ public class RunWorker implements RunCommandHandler, AutoCloseable {
             log.info("[confirm] 工具调用等待人工确认：runId={}，sessionId={}，pending={}",
                     active.runId, active.sessionId, pending.size());
             return RunEvent.confirmRequired(active.runId, pending);
+        }
+        if (event instanceof AgentRuntimeEvent.ExternalExecutionRequired externalRequired) {
+            // 外部执行工具挂起：本次 run 结束，等待调用方提交执行结果后恢复。
+            List<RunPendingToolCall> pending = externalRequired.pending().stream()
+                    .map(item -> new RunPendingToolCall(item.toolCallId(), item.name(), item.inputJson()))
+                    .toList();
+            log.info("[external] 工具调用等待外部执行：runId={}，sessionId={}，pending={}",
+                    active.runId, active.sessionId, pending.size());
+            return RunEvent.externalExecutionRequired(active.runId, pending);
         }
         if (event instanceof AgentRuntimeEvent.End end) {
             if (end.content() != null && !end.content().isEmpty()) {

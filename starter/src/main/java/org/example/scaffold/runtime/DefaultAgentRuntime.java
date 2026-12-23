@@ -1,13 +1,19 @@
 package org.example.scaffold.runtime;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.ConfirmResult;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.DataBlock;
 import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.message.ToolResultMessage;
+import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -24,10 +30,15 @@ import org.example.scaffold.common.logging.LogContext;
 import org.example.scaffold.runtime.contract.AgentAttachment;
 import org.example.scaffold.runtime.contract.AgentCommand;
 import org.example.scaffold.runtime.contract.AgentConfirmation;
+import org.example.scaffold.runtime.contract.AgentExternalExecutionResult;
+import org.example.scaffold.runtime.contract.AgentPendingToolCall;
+import org.example.scaffold.runtime.contract.RequestToolProvider;
 import org.example.scaffold.runtime.contract.AgentRuntime;
 import org.example.scaffold.runtime.contract.AgentRuntimeEvent;
+import org.example.scaffold.runtime.contract.AgentStructuredResult;
 import org.example.scaffold.runtime.contract.RuntimeContextKeys;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /**
  * 默认 Agent 运行时实现：每次 run 创建独立 Agent，负责并发互斥、事件映射、取消与资源释放。
@@ -50,6 +61,10 @@ public class DefaultAgentRuntime implements AgentRuntime {
     private final ReActTraceCollector traceCollector;
     /** 待确认工具调用查询（可选）：为空表示不启用 HITL 前置校验。 */
     private final PendingConfirmationService pendingConfirmationService;
+    /** 待外部执行工具查询（可选）：为空表示不校验外部执行挂起状态。 */
+    private final PendingExternalExecutionService pendingExternalExecutionService;
+    /** 请求级工具提供方（可选）。 */
+    private final List<RequestToolProvider> requestToolProviders;
     private final ConcurrentMap<String, ActiveRun> activeRuns = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, String> sessionRuns = new ConcurrentHashMap<>();
 
@@ -90,10 +105,32 @@ public class DefaultAgentRuntime implements AgentRuntime {
             AgentEventMapper eventMapper,
             ReActTraceCollector traceCollector,
             PendingConfirmationService pendingConfirmationService) {
+        this(agentFactory, eventMapper, traceCollector, pendingConfirmationService, null, List.of());
+    }
+
+    /**
+     * 创建默认运行时（启用 HITL 与外部执行工具检查、请求级工具提供方）。
+     *
+     * @param agentFactory                    Agent 工厂
+     * @param eventMapper                     SDK 事件映射器
+     * @param traceCollector                  ReAct 过程追踪侧通道收集器
+     * @param pendingConfirmationService      待确认工具调用查询服务，可为空
+     * @param pendingExternalExecutionService 待外部执行工具查询服务，可为空
+     * @param requestToolProviders            请求级工具提供方列表，可为空
+     */
+    public DefaultAgentRuntime(
+            AgentFactory agentFactory,
+            AgentEventMapper eventMapper,
+            ReActTraceCollector traceCollector,
+            PendingConfirmationService pendingConfirmationService,
+            PendingExternalExecutionService pendingExternalExecutionService,
+            List<RequestToolProvider> requestToolProviders) {
         this.agentFactory = agentFactory;
         this.eventMapper = eventMapper;
         this.traceCollector = traceCollector;
         this.pendingConfirmationService = pendingConfirmationService;
+        this.pendingExternalExecutionService = pendingExternalExecutionService;
+        this.requestToolProviders = requestToolProviders == null ? List.of() : List.copyOf(requestToolProviders);
     }
 
     @Override
@@ -137,7 +174,7 @@ public class DefaultAgentRuntime implements AgentRuntime {
 
     /** 登记并启动一次执行；所有失败都以 {@link AgentRuntimeEvent.Error} 结束，不向调用方抛异常。 */
     private Flux<AgentRuntimeEvent> startRun(AgentCommand command) {
-        ActiveRun active = new ActiveRun(command);
+        ActiveRun active = createActive(command);
         if (activeRuns.putIfAbsent(command.runId(), active) != null) {
             log.warn("[runtime] 重复执行被拒绝：runId={}", command.runId());
             return Flux.just(new AgentRuntimeEvent.Error(
@@ -253,6 +290,10 @@ public class DefaultAgentRuntime implements AgentRuntime {
                         "CONFIRMATION_NOT_PENDING",
                         "没有等待确认的工具调用，可能已被处理"));
             }
+            InputResolution external = resolveExternalExecution(command);
+            if (external != null) {
+                return external;
+            }
             return InputResolution.of(buildInputMessage(command));
         }
         if (command.confirmations().isEmpty()) {
@@ -274,6 +315,107 @@ public class DefaultAgentRuntime implements AgentRuntime {
             return InputResolution.failed(new AgentRuntimeEvent.Error(
                     command.runId(), "CONFIRMATION_INVALID", e.getMessage()));
         }
+    }
+
+    /**
+     * 处理外部执行工具暂停/恢复：有待外部执行调用时必须携带对应的结果才能继续。
+     *
+     * @param command 执行命令
+     * @return 外部执行恢复结果；无外部执行待处理时返回 {@code null}
+     */
+    private InputResolution resolveExternalExecution(AgentCommand command) {
+        PendingExternalExecutionService.Snapshot snapshot = pendingExternalExecutionService == null
+                ? PendingExternalExecutionService.Snapshot.empty()
+                : pendingExternalExecutionService.pending(command.userId(), command.sessionId());
+        if (snapshot.hasPending()) {
+            if (command.externalExecutions().isEmpty()) {
+                log.warn("[external] 会话存在等待外部执行的工具调用但请求未携带结果：runId={}，sessionId={}，pending={}",
+                        command.runId(), command.sessionId(), snapshot.calls().size());
+                List<AgentPendingToolCall> pending = snapshot.calls().stream()
+                        .map(PendingToolCalls::toContract)
+                        .toList();
+                return InputResolution.failed(
+                        new AgentRuntimeEvent.ExternalExecutionRequired(
+                                command.runId(), snapshot.replyId(), pending),
+                        new AgentRuntimeEvent.Error(
+                                command.runId(),
+                                "EXTERNAL_EXECUTION_REQUIRED",
+                                "当前会话有等待外部执行的工具调用，请提交执行结果"));
+            }
+            try {
+                return InputResolution.of(buildExternalExecutionMessage(command, snapshot));
+            } catch (IllegalArgumentException e) {
+                log.warn("[external] 外部执行结果校验失败：runId={}，sessionId={}，error={}",
+                        command.runId(), command.sessionId(), e.getMessage());
+                return InputResolution.failed(new AgentRuntimeEvent.Error(
+                        command.runId(), "EXTERNAL_EXECUTION_INVALID", e.getMessage()));
+            }
+        }
+        if (!command.externalExecutions().isEmpty()) {
+            log.warn("[external] 收到外部执行结果但会话没有待外部执行工具调用：runId={}，sessionId={}",
+                    command.runId(), command.sessionId());
+            return InputResolution.failed(new AgentRuntimeEvent.Error(
+                    command.runId(),
+                    "EXTERNAL_EXECUTION_NOT_PENDING",
+                    "没有等待外部执行的工具调用，可能已被处理"));
+        }
+        return null;
+    }
+
+    /**
+     * 构造外部执行恢复消息：把外部执行结果封装为 SDK 可识别的 ToolResultBlock 列表。
+     *
+     * @param command  执行命令
+     * @param snapshot 待外部执行快照
+     * @return 恢复消息
+     * @throws IllegalArgumentException 结果引用未知/重复或缺少待执行调用
+     */
+    static Msg buildExternalExecutionMessage(
+            AgentCommand command, PendingExternalExecutionService.Snapshot snapshot) {
+        Map<String, ToolUseBlock> pendingById = new HashMap<>();
+        for (ToolUseBlock block : snapshot.calls()) {
+            pendingById.put(block.getId(), block);
+        }
+        Map<String, AgentExternalExecutionResult> provided = new HashMap<>();
+        for (AgentExternalExecutionResult result : command.externalExecutions()) {
+            if (!pendingById.containsKey(result.toolCallId())) {
+                throw new IllegalArgumentException(
+                        "外部执行结果引用了不存在或非等待中的工具调用：" + result.toolCallId());
+            }
+            if (provided.put(result.toolCallId(), result) != null) {
+                throw new IllegalArgumentException("重复的外部执行结果：" + result.toolCallId());
+            }
+        }
+        if (provided.size() != pendingById.size()) {
+            throw new IllegalArgumentException("外部执行结果未覆盖全部等待中的工具调用");
+        }
+        List<ToolResultBlock> blocks = new ArrayList<>(pendingById.size());
+        for (ToolUseBlock block : snapshot.calls()) {
+            AgentExternalExecutionResult result = provided.get(block.getId());
+            String name = result.name() == null ? block.getName() : result.name();
+            blocks.add(ToolResultBlock.builder()
+                    .id(block.getId())
+                    .name(name)
+                    .output(List.of(TextBlock.builder().text(result.output()).build()))
+                    .state(result.success() ? ToolResultState.SUCCESS : ToolResultState.ERROR)
+                    .build());
+        }
+        Map<String, Object> metadata = new HashMap<>();
+        if (snapshot.replyId() != null && !snapshot.replyId().isBlank()) {
+            metadata.put(Msg.METADATA_EXTERNAL_EXECUTION_REQUEST_REPLY_ID, snapshot.replyId());
+        }
+        return ToolResultMessage.builder()
+                .results(blocks)
+                .metadata(metadata)
+                .build();
+    }
+
+    /** 创建本次执行的上下文并注入请求级工具配置。 */
+    private ActiveRun createActive(AgentCommand command) {
+        ActiveRun active = new ActiveRun(command);
+        active.context.setToolRequestConfig(
+                RequestToolConfigFactory.resolve(command, requestToolProviders));
+        return active;
     }
 
     /**
@@ -336,7 +478,7 @@ public class DefaultAgentRuntime implements AgentRuntime {
      * <p>映射规则：
      * <ul>
      *   <li>输入文本始终作为第一个文本块，保证「仅发送附件」时模型也知道用户没有额外说明；</li>
-     *   <li>图片附件 → {@code ImageBlock(Base64Source)}，由模型按多模态输入消费；</li>
+     *   <li>图片附件 → {@code ImageBlock(Base64Source)}；音频 / 视频附件 → {@code DataBlock(Base64Source)}；</li>
      *   <li>其余附件 → 文本块（上游已把文本类附件截断内联，或给出「不支持解析」的说明）。</li>
      * </ul>
      *
@@ -351,9 +493,19 @@ public class DefaultAgentRuntime implements AgentRuntime {
         List<ContentBlock> blocks = new ArrayList<>(attachments.size() + 1);
         blocks.add(TextBlock.builder().text(command.input()).build());
         for (AgentAttachment attachment : attachments) {
-            if (attachment.hasImageData()) {
-                blocks.add(new ImageBlock(
-                        new Base64Source(attachment.mediaType(), attachment.base64Data())));
+            if (attachment.hasBinaryMediaData()) {
+                Base64Source source = Base64Source.builder()
+                        .data(attachment.base64Data())
+                        .mediaType(attachment.mediaType())
+                        .build();
+                if (attachment.isImage()) {
+                    blocks.add(ImageBlock.builder().source(source).build());
+                } else {
+                    blocks.add(DataBlock.builder()
+                            .source(source)
+                            .name(attachment.name())
+                            .build());
+                }
             } else if (attachment.textContent() != null && !attachment.textContent().isBlank()) {
                 blocks.add(TextBlock.builder().text(attachment.textContent()).build());
             }
@@ -430,6 +582,64 @@ public class DefaultAgentRuntime implements AgentRuntime {
                 accumulator.inputTokens, accumulator.outputTokens, accumulator.cachedTokens,
                 accumulator.cacheCreationTokens, accumulator.reasoningTokens,
                 accumulator.toolUsePromptTokens, accumulator.totalTokens);
+    }
+
+
+    /**
+     * 执行结构化输出调用：复用 Agent 工厂、会话互斥与 HITL 前置校验，走官方
+     * {@code HarnessAgent.call(msgs, JsonNode, RuntimeContext)} 路径并提取解析结果。
+     *
+     * <p>该路径不产生流式事件，也不经过 Kafka run 队列；执行结束后立即释放 Agent 资源。
+     */
+    @Override
+    public Mono<AgentStructuredResult> callStructured(AgentCommand command, JsonNode schema) {
+        if (schema == null || !schema.isObject()) {
+            return Mono.error(new IllegalArgumentException("结构化输出的 schema 必须是 JSON 对象"));
+        }
+        return Mono.defer(() -> {
+            ActiveRun active = createActive(command);
+            if (activeRuns.putIfAbsent(command.runId(), active) != null) {
+                return Mono.error(new IllegalStateException("该任务已在执行中"));
+            }
+            if (sessionRuns.putIfAbsent(command.sessionId(), command.runId()) != null) {
+                activeRuns.remove(command.runId(), active);
+                return Mono.error(new IllegalStateException("当前会话已有任务在执行"));
+            }
+            InputResolution resolution = resolveInput(command);
+            if (resolution.input() == null) {
+                release(command, active);
+                String message = resolution.failure().stream()
+                        .filter(AgentRuntimeEvent.Error.class::isInstance)
+                        .map(e -> ((AgentRuntimeEvent.Error) e).message())
+                        .findFirst()
+                        .orElse("输入校验失败");
+                return Mono.error(new IllegalStateException(message));
+            }
+            HarnessAgent agent;
+            try {
+                agent = agentFactory.create(command);
+            } catch (Exception e) {
+                release(command, active);
+                log.error("[runtime] 结构化输出创建 Agent 失败：runId={}，sessionId={}",
+                        command.runId(), command.sessionId(), e);
+                return Mono.error(new IllegalStateException("Agent 初始化失败", e));
+            }
+            active.agent = agent;
+            if (active.cancelRequested) {
+                release(command, active);
+                return Mono.error(new IllegalStateException("执行已取消"));
+            }
+            Msg input = resolution.input();
+            return agent.call(List.of(input), schema, active.context)
+                    .map(msg -> {
+                        if (!msg.hasStructuredData()) {
+                            throw new IllegalStateException("模型未返回结构化数据");
+                        }
+                        return new AgentStructuredResult(
+                                command.runId(), msg.getId(), msg.getStructuredData(false));
+                    })
+                    .doFinally(signal -> release(command, active));
+        });
     }
 
     /** 释放本次执行的并发占位与 Agent 资源；释放顺序保证不会误删其他执行。 */

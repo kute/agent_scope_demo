@@ -13,6 +13,9 @@ import org.example.scaffold.chat.sse.RunSseService;
 import org.example.scaffold.controller.chat.dto.CancelRunResponse;
 import org.example.scaffold.controller.chat.dto.ConfirmDecisionRequest;
 import org.example.scaffold.controller.chat.dto.CreateRunRequest;
+import org.example.scaffold.controller.chat.dto.ExternalExecutionResultRequest;
+import org.example.scaffold.controller.chat.dto.PendingExternalExecutionsResponse;
+import org.example.scaffold.controller.chat.dto.RequestToolRequest;
 import org.example.scaffold.controller.chat.dto.MessageItemResponse;
 import org.example.scaffold.controller.chat.dto.MessagePageResponse;
 import org.example.scaffold.controller.chat.dto.PendingConfirmationsResponse;
@@ -21,6 +24,8 @@ import org.example.scaffold.controller.chat.dto.RunResponse;
 import org.example.scaffold.observability.TraceFilter;
 import org.example.scaffold.properties.RunProperties;
 import org.example.scaffold.runtime.contract.AgentConfirmation;
+import org.example.scaffold.runtime.contract.AgentExternalExecutionResult;
+import org.example.scaffold.runtime.contract.AgentRequestTool;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -112,7 +117,9 @@ public class ChatRunController {
                             request.idempotencyKey(),
                             traceId,
                             request.attachmentIds(),
-                            toConfirmations(request.confirmations()));
+                            toConfirmations(request.confirmations()),
+                            toRequestTools(request.requestTools()),
+                            toExternalExecutions(request.externalExecutions()));
                     log.info("[run] HTTP 创建完成：runId={}，sessionId={}，created={}，status={}，traceId={}",
                             outcome.run().runId(),
                             outcome.run().sessionId(),
@@ -195,6 +202,14 @@ public class ChatRunController {
                 sessionId, chatRunService.listPendingConfirmations(userId, sessionId)));
     }
 
+    /** 查询会话中等待外部执行的工具调用（外部执行工具暂停后还原卡片）。 */
+    @GetMapping("/sessions/{sessionId}/pending-external-executions")
+    public Mono<PendingExternalExecutionsResponse> pendingExternalExecutions(
+            @PathVariable String sessionId, ServerWebExchange exchange) {
+        String userId = currentUserId(exchange);
+        return blocking(() -> chatRunService.listPendingExternalExecutions(userId, sessionId));
+    }
+
     /** 读取当前请求用户标识：鉴权开启时取认证身份，关闭时使用配置的本地默认用户。 */
     private String currentUserId(ServerWebExchange exchange) {
         return AuthWebFilter.identity(exchange)
@@ -210,6 +225,32 @@ public class ChatRunController {
         return requests.stream()
                 .map(item -> new AgentConfirmation(
                         item.toolCallId(), Boolean.TRUE.equals(item.confirmed()), item.reason()))
+                .toList();
+    }
+
+    /** 把请求体中的请求级工具转换为运行时契约。 */
+    private static List<AgentRequestTool> toRequestTools(List<RequestToolRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            return List.of();
+        }
+        return requests.stream()
+                .map(item -> new AgentRequestTool(
+                        item.name(), item.description(), item.parameters()))
+                .toList();
+    }
+
+    /** 把请求体中的外部执行结果转换为运行时契约。 */
+    private static List<AgentExternalExecutionResult> toExternalExecutions(
+            List<ExternalExecutionResultRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            return List.of();
+        }
+        return requests.stream()
+                .map(item -> new AgentExternalExecutionResult(
+                        item.toolCallId(),
+                        item.name(),
+                        item.output(),
+                        item.success() == null || item.success()))
                 .toList();
     }
 

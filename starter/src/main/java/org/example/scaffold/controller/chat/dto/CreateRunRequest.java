@@ -16,6 +16,8 @@ import java.util.List;
  *                       数量上限由 {@code demo.attachment.max-files-per-message} 控制）
  * @param confirmations  人工确认决定列表（可选；用于恢复被权限 ASK 暂停的会话，
  *                       工具调用由服务端按会话状态还原，前端只需给出标识与决定）
+ * @param requestTools   请求级工具定义列表（可选；仅本次 run 生效）
+ * @param externalExecutions 外部执行工具结果列表（可选；用于恢复外部执行工具暂停的会话）
  */
 public record CreateRunRequest(
         @NotBlank(message = "sessionId 不能为空")
@@ -25,5 +27,25 @@ public record CreateRunRequest(
         @Size(max = 128, message = "idempotencyKey 长度不能超过 128")
         String idempotencyKey,
         List<String> attachmentIds,
-        List<@Valid ConfirmDecisionRequest> confirmations) {
+        List<@Valid ConfirmDecisionRequest> confirmations,
+        List<@Valid RequestToolRequest> requestTools,
+        List<@Valid ExternalExecutionResultRequest> externalExecutions) {
+
+    /**
+     * 兼容构造器：不含请求级工具与外部执行结果。
+     *
+     * @param sessionId      会话标识
+     * @param input          用户输入
+     * @param idempotencyKey 幂等键
+     * @param attachmentIds  附件标识列表
+     * @param confirmations  人工确认决定列表
+     */
+    public CreateRunRequest(
+            String sessionId,
+            String input,
+            String idempotencyKey,
+            List<String> attachmentIds,
+            List<ConfirmDecisionRequest> confirmations) {
+        this(sessionId, input, idempotencyKey, attachmentIds, confirmations, List.of(), List.of());
+    }
 }

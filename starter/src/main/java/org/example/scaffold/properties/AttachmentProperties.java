@@ -1,13 +1,14 @@
 package org.example.scaffold.properties;
 
 import lombok.Data;
+import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.unit.DataSize;
 
 /**
  * 附件配置，绑定 {@code demo.attachment.*}。
  *
- * <p>存储策略通过 {@link #storage} 选择（当前仅内置 {@code local}）；后续新增策略时，
+ * <p>存储策略通过 {@link #storage} 选择（内置 {@code local} / {@code oss}）；后续新增策略时，
  * 只需注册新的 {@code AttachmentStorage} Bean 并把该值指向新策略名，无需改动调用方。
  */
 @Data
@@ -31,6 +32,35 @@ public class AttachmentProperties {
 
     /** 文本类附件内联进模型输入时的最大字符数，超出部分截断。 */
     private int inlineTextMaxChars = 20000;
+
+    /** 阿里云 OSS 存储策略配置（{@code demo.attachment.storage=oss} 时生效）。 */
+    private Oss oss = new Oss();
+
+    /** 阿里云 OSS 配置；凭据只从环境变量或本地忽略文件注入。 */
+    @Data
+    public static class Oss {
+
+        /** OSS Endpoint，例如 {@code https://oss-cn-hangzhou.aliyuncs.com}。 */
+        private String endpoint = "";
+
+        /** Bucket 名称。 */
+        private String bucket = "";
+
+        /** 对象前缀（目录），默认 {@code attachments}。 */
+        private String prefix = "attachments";
+
+        /** AccessKey ID；敏感字段，不参与 toString。 */
+        @ToString.Exclude
+        private String accessKeyId = "";
+
+        /** AccessKey Secret；敏感字段，不参与 toString。 */
+        @ToString.Exclude
+        private String accessKeySecret = "";
+
+        /** 临时安全令牌（STS 场景可选）；敏感字段，不参与 toString。 */
+        @ToString.Exclude
+        private String securityToken = "";
+    }
 
     /** 单个文件大小上限（字节）。 */
     public long maxFileSizeBytes() {

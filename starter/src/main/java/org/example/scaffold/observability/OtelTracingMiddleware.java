@@ -3,32 +3,28 @@ package org.example.scaffold.observability;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.MiddlewareBase;
+import io.agentscope.core.middleware.ModelCallInput;
 import java.util.function.Function;
-import lombok.extern.slf4j.Slf4j;
-import org.example.scaffold.properties.ObservabilityProperties;
-import org.example.scaffold.runtime.contract.RuntimeContextKeys;
 import org.example.scaffold.runtime.contract.MiddlewareExtension;
 import org.springframework.core.Ordered;
 import reactor.core.publisher.Flux;
 
 /**
- * OTel 追踪接入点中间件：仅在 {@code demo.observability.otel.enabled=true} 时装配。
+ * OTel 追踪中间件适配器：把 AgentScope 官方 {@link io.agentscope.core.tracing.OtelTracingMiddleware}
+ * 接入脚手架的 {@link MiddlewareExtension} 体系。
  *
- * <p>当前版本只记录低敏的 trace/run 标识与耗时，不记录 Prompt/正文/密钥，也不绑定任何厂商字段。
- * 生产需要真正导出 OTLP 时，可在此中间件中基于标准 OTLP endpoint/headers 注入 OpenTelemetry SDK 实现，
- * 配置值仅从环境变量或本地忽略文件读取。
+ * <p>官方中间件基于全局 {@code OpenTelemetry} 实例记录 {@code invoke_agent} / {@code chat} /
+ * {@code execute_tool} 嵌套 span；未注册 SDK 时所有钩子直接透传，几乎无额外开销。
+ * 本类只负责适配扩展接口与排序，不重复实现追踪逻辑。
  */
-@Slf4j
 public class OtelTracingMiddleware
         implements MiddlewareBase, MiddlewareExtension, Ordered {
 
-    private final ObservabilityProperties properties;
-
-    public OtelTracingMiddleware(ObservabilityProperties properties) {
-        this.properties = properties;
-    }
+    private final io.agentscope.core.tracing.OtelTracingMiddleware delegate =
+            new io.agentscope.core.tracing.OtelTracingMiddleware();
 
     @Override
     public int getOrder() {
@@ -51,16 +47,24 @@ public class OtelTracingMiddleware
             RuntimeContext ctx,
             AgentInput input,
             Function<AgentInput, Flux<AgentEvent>> next) {
-        long start = System.nanoTime();
-        String traceId = String.valueOf(ctx.get(RuntimeContextKeys.TRACE_ID));
-        String runId = String.valueOf(ctx.get(RuntimeContextKeys.RUN_ID));
-        boolean endpointConfigured = properties.getOtel().getEndpoint() != null
-                && !properties.getOtel().getEndpoint().isBlank();
-        log.debug("[observability][otel] 开始 traceId={} runId={} endpointConfigured={}",
-                traceId, runId, endpointConfigured);
-        return next.apply(input)
-                .doFinally(signal -> log.debug(
-                        "[observability][otel] 结束 traceId={} runId={} signal={} durationMs={}",
-                        traceId, runId, signal, (System.nanoTime() - start) / 1_000_000L));
+        return delegate.onAgent(agent, ctx, input, next);
+    }
+
+    @Override
+    public Flux<AgentEvent> onModelCall(
+            Agent agent,
+            RuntimeContext ctx,
+            ModelCallInput input,
+            Function<ModelCallInput, Flux<AgentEvent>> next) {
+        return delegate.onModelCall(agent, ctx, input, next);
+    }
+
+    @Override
+    public Flux<AgentEvent> onActing(
+            Agent agent,
+            RuntimeContext ctx,
+            ActingInput input,
+            Function<ActingInput, Flux<AgentEvent>> next) {
+        return delegate.onActing(agent, ctx, input, next);
     }
 }

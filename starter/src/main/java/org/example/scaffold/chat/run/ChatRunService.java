@@ -2,9 +2,7 @@ package org.example.scaffold.chat.run;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +20,10 @@ import org.example.scaffold.chat.queue.RunCommand;
 import org.example.scaffold.chat.queue.RunQueue;
 import org.example.scaffold.chat.queue.RunQueueUnavailableException;
 import org.example.scaffold.common.exception.ApiException;
+import org.example.scaffold.common.ratelimit.InMemoryRateLimiter;
+import org.example.scaffold.common.ratelimit.RateLimiter;
 import org.example.scaffold.common.web.ApiErrorCodes;
+import org.example.scaffold.controller.chat.dto.PendingExternalExecutionsResponse;
 import org.example.scaffold.observability.RunMetrics;
 import org.example.scaffold.persistence.message.ConversationMessage;
 import org.example.scaffold.persistence.message.ConversationMessageStore;
@@ -30,8 +31,11 @@ import org.example.scaffold.persistence.run.AgentRunRecord;
 import org.example.scaffold.persistence.run.AgentRunStore;
 import org.example.scaffold.properties.RunProperties;
 import org.example.scaffold.runtime.PendingConfirmationService;
+import org.example.scaffold.runtime.PendingExternalExecutionService;
 import org.example.scaffold.runtime.contract.AgentConfirmation;
+import org.example.scaffold.runtime.contract.AgentExternalExecutionResult;
 import org.example.scaffold.runtime.contract.AgentPendingToolCall;
+import org.example.scaffold.runtime.contract.AgentRequestTool;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -68,6 +72,18 @@ public class ChatRunService {
     /** 单次确认请求允许的最大工具调用数量。 */
     private static final int MAX_CONFIRMATIONS = 20;
 
+    /** 单次请求允许的最大请求级工具数量。 */
+    private static final int MAX_REQUEST_TOOLS = 20;
+
+    /** 单次请求允许的最大外部执行结果数量。 */
+    private static final int MAX_EXTERNAL_EXECUTIONS = 20;
+
+    /** 外部执行结果输出最大字符数。 */
+    private static final int MAX_EXTERNAL_OUTPUT_CHARS = 20000;
+
+    /** 外部执行结果回填时写入的输入占位文案。 */
+    private static final String EXTERNAL_RESULT_TEXT = "已提交外部工具执行结果";
+
     /** 拒绝原因长度上限。 */
     private static final int MAX_CONFIRMATION_REASON_LENGTH = 200;
 
@@ -79,6 +95,10 @@ public class ChatRunService {
 
     /** 入队失败时的稳定错误码。 */
     private static final String ENQUEUE_FAILED = "ENQUEUE_FAILED";
+
+    /** 工具入参序列化器（仅用于待外部执行查询响应）。 */
+    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final AgentRunStore runStore;
     private final ConversationMessageStore messageStore;
@@ -92,7 +112,10 @@ public class ChatRunService {
     private final AttachmentService attachmentService;
     /** 待确认工具调用查询（可选）：为空表示不提供待确认查询接口。 */
     private final PendingConfirmationService pendingConfirmationService;
-    private final Map<String, Deque<Long>> createTimestamps = new ConcurrentHashMap<>();
+    /** 待外部执行查询（可选）：为空表示不提供待外部执行查询接口。 */
+    private final PendingExternalExecutionService pendingExternalExecutionService;
+    /** 创建限流器：默认使用进程内实现，多节点部署可注入 Redis 实现。 */
+    private final RateLimiter rateLimiter;
 
     /**
      * 创建 run 服务（系统时钟）。
@@ -194,6 +217,80 @@ public class ChatRunService {
             Clock clock,
             AttachmentService attachmentService,
             PendingConfirmationService pendingConfirmationService) {
+        this(
+                runStore,
+                messageStore,
+                queue,
+                eventLog,
+                properties,
+                metrics,
+                transactionManager,
+                clock,
+                attachmentService,
+                pendingConfirmationService,
+                null);
+    }
+
+    /**
+     * 创建 run 服务（可注入限流器，支持 Redis 多节点限流）。
+     *
+     * @param runStore                   run 存储
+     * @param messageStore               会话消息存储
+     * @param queue                      任务命令队列
+     * @param eventLog                   事件日志
+     * @param properties                 run 配置
+     * @param metrics                    指标门面，可为空
+     * @param transactionManager         事务管理器
+     * @param clock                      时钟
+     * @param attachmentService          附件服务，可为空（为空时不支持带附件创建）
+     * @param pendingConfirmationService 待确认工具调用查询，可为空（为空时不提供待确认查询）
+     * @param rateLimiter                限流器，可为空（默认使用进程内滑动窗口实现）
+     */
+    public ChatRunService(
+            AgentRunStore runStore,
+            ConversationMessageStore messageStore,
+            RunQueue queue,
+            RunEventLog eventLog,
+            RunProperties properties,
+            RunMetrics metrics,
+            PlatformTransactionManager transactionManager,
+            Clock clock,
+            AttachmentService attachmentService,
+            PendingConfirmationService pendingConfirmationService,
+            RateLimiter rateLimiter) {
+        this(runStore, messageStore, queue, eventLog, properties, metrics, transactionManager,
+                clock, attachmentService, pendingConfirmationService, rateLimiter, null);
+    }
+
+    /**
+     * 创建 run 服务（可注入限流器与待外部执行查询）。
+     *
+     * @param runStore                        run 存储
+     * @param messageStore                    会话消息存储
+     * @param queue                           任务命令队列
+     * @param eventLog                        事件日志
+     * @param properties                      run 配置
+     * @param metrics                         指标门面，可为空
+     * @param transactionManager              事务管理器
+     * @param clock                           时钟
+     * @param attachmentService               附件服务，可为空
+     * @param pendingConfirmationService      待确认工具调用查询，可为空
+     * @param rateLimiter                     限流器，可为空
+     * @param pendingExternalExecutionService 待外部执行查询，可为空
+     */
+    public ChatRunService(
+            AgentRunStore runStore,
+            ConversationMessageStore messageStore,
+            RunQueue queue,
+            RunEventLog eventLog,
+            RunProperties properties,
+            RunMetrics metrics,
+            PlatformTransactionManager transactionManager,
+            Clock clock,
+            AttachmentService attachmentService,
+            PendingConfirmationService pendingConfirmationService,
+            RateLimiter rateLimiter,
+            PendingExternalExecutionService pendingExternalExecutionService) {
         if (runStore == null
                 || messageStore == null
                 || queue == null
@@ -213,6 +310,8 @@ public class ChatRunService {
         this.clock = clock;
         this.attachmentService = attachmentService;
         this.pendingConfirmationService = pendingConfirmationService;
+        this.pendingExternalExecutionService = pendingExternalExecutionService;
+        this.rateLimiter = rateLimiter == null ? new InMemoryRateLimiter() : rateLimiter;
     }
 
     /**
@@ -281,17 +380,50 @@ public class ChatRunService {
             String traceId,
             List<String> attachmentIds,
             List<AgentConfirmation> confirmations) {
+        return createRun(userId, sessionId, input, idempotencyKey, traceId,
+                attachmentIds, confirmations, List.of(), List.of());
+    }
+
+    /**
+     * 创建（或幂等返回）一个长任务 run，可携带附件、确认决定、请求级工具与外部执行结果。
+     *
+     * @param userId             当前用户标识
+     * @param sessionId          会话标识
+     * @param input              用户输入文本；携带附件/确认决定/外部执行结果时允许为空
+     * @param idempotencyKey     幂等键，可为空（为空时服务端生成）
+     * @param traceId            链路追踪标识，可为空
+     * @param attachmentIds      附件标识列表，可为空
+     * @param confirmations      人工确认决定列表，可为空
+     * @param requestTools       请求级工具定义列表，可为空
+     * @param externalExecutions 外部执行工具结果列表，可为空
+     * @return 创建结果（含是否新建，用于 202/200）
+     */
+    public CreateOutcome createRun(
+            String userId,
+            String sessionId,
+            String input,
+            String idempotencyKey,
+            String traceId,
+            List<String> attachmentIds,
+            List<AgentConfirmation> confirmations,
+            List<AgentRequestTool> requestTools,
+            List<AgentExternalExecutionResult> externalExecutions) {
         String owner = requireKey(userId, "userId");
         String session = requireKey(sessionId, "sessionId");
         // 附件先做归属与数量校验：仅发送附件时允许输入为空，正文用占位文案落库（消息正文不允许空串）。
         List<AttachmentRef> attachments = resolveAttachments(owner, attachmentIds);
         List<AgentConfirmation> decisions = requireConfirmations(confirmations);
+        List<AgentRequestTool> tools = requireRequestTools(requestTools);
+        List<AgentExternalExecutionResult> externalResults =
+                requireExternalExecutions(externalExecutions);
         String effectiveInput = input == null ? "" : input;
         if (effectiveInput.isBlank()) {
             if (!decisions.isEmpty()) {
                 effectiveInput = decisions.stream().allMatch(AgentConfirmation::confirmed)
                         ? CONFIRM_ALLOW_TEXT
                         : CONFIRM_DENY_TEXT;
+            } else if (!externalResults.isEmpty()) {
+                effectiveInput = EXTERNAL_RESULT_TEXT;
             } else if (!attachments.isEmpty()) {
                 effectiveInput = AttachmentService.PLACEHOLDER_TEXT;
             } else {
@@ -302,7 +434,8 @@ public class ChatRunService {
             throw new IllegalArgumentException(
                     "输入内容超过长度上限 " + properties.getMaxInputChars() + " 字符");
         }
-        String metadataJson = RunInputMetadataCodec.encode(attachments, decisions);
+        String metadataJson =
+                RunInputMetadataCodec.encode(attachments, decisions, tools, externalResults);
         String key = resolveIdempotencyKey(idempotencyKey);
         String safeTraceId = traceId == null || traceId.isBlank() ? null : traceId.trim();
         if (safeTraceId != null && safeTraceId.length() > 64) {
@@ -315,9 +448,15 @@ public class ChatRunService {
             return resolveIdempotent(existing.get(), session, effectiveInput);
         }
 
-        // 2. 限流与活跃数校验。
+        // 2. 限流与活跃数校验：原子占用一次配额，幂等重放不占配额。
         long now = clock.millis();
-        checkCreateRateLimit(owner, now);
+        int rateLimit = Math.max(1, properties.getCreateRateLimitPerMinute());
+        if (!rateLimiter.tryAcquire(owner, rateLimit, Duration.ofMillis(RATE_LIMIT_WINDOW_MS), now)) {
+            throw new ApiException(
+                    ApiErrorCodes.RATE_LIMITED,
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "创建任务过于频繁，请稍后重试");
+        }
         runStore.findActiveBySession(session).ifPresent(active -> {
             throw new ApiException(
                     ApiErrorCodes.RUN_ALREADY_ACTIVE,
@@ -393,7 +532,6 @@ public class ChatRunService {
             }
             throw e;
         }
-        recordCreation(owner, now);
         metrics.runCreated();
 
         // 4. 事务提交后投递命令；失败时收敛为 FAILED / ENQUEUE_FAILED 并返回 503，避免 QUEUED 悬挂。
@@ -407,8 +545,10 @@ public class ChatRunService {
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "任务队列暂不可用，请稍后重试");
         }
-        log.info("[run] 已创建并入队：runId={}，sessionId={}，idempotencyKey={}，inputChars={}，attachments={}，confirmations={}",
-                runId, session, key, effectiveInput.length(), attachments.size(), decisions.size());
+        log.info("[run] 已创建并入队：runId={}，sessionId={}，idempotencyKey={}，inputChars={}，attachments={}，"
+                        + "confirmations={}，requestTools={}，externalExecutions={}",
+                runId, session, key, effectiveInput.length(), attachments.size(), decisions.size(),
+                tools.size(), externalResults.size());
         return new CreateOutcome(run, true);
     }
 
@@ -532,6 +672,99 @@ public class ChatRunService {
         return pendingConfirmationService.find(userId, sessionId);
     }
 
+    /**
+     * 查询会话中等待外部执行的工具调用（页面刷新后还原卡片）。
+     *
+     * @param userId    当前用户标识
+     * @param sessionId 会话标识
+     * @return 待外部执行响应
+     * @throws ApiException 会话不存在或非本人时 404
+     */
+    public PendingExternalExecutionsResponse listPendingExternalExecutions(
+            String userId, String sessionId) {
+        requireKey(userId, "userId");
+        requireKey(sessionId, "sessionId");
+        if (!runStore.existsBySessionAndUser(sessionId, userId)) {
+            throw new ApiException(
+                    ApiErrorCodes.NOT_FOUND, HttpStatus.NOT_FOUND, "会话不存在或无权访问");
+        }
+        if (pendingExternalExecutionService == null) {
+            return new PendingExternalExecutionsResponse(sessionId, null, List.of());
+        }
+        PendingExternalExecutionService.Snapshot snapshot =
+                pendingExternalExecutionService.pending(userId, sessionId);
+        List<AgentPendingToolCall> pending = snapshot.calls().stream()
+                .map(block -> new AgentPendingToolCall(
+                        block.getId(), block.getName(), inputJsonOf(block)))
+                .toList();
+        return new PendingExternalExecutionsResponse(sessionId, snapshot.replyId(), pending);
+    }
+
+    /** 序列化工具入参为 JSON 字符串；失败时退化为文本。 */
+    private static String inputJsonOf(io.agentscope.core.message.ToolUseBlock block) {
+        Object input = block.getInput();
+        if (input == null || (input instanceof java.util.Map<?, ?> map && map.isEmpty())) {
+            return block.getContent() == null ? "" : block.getContent();
+        }
+        try {
+            return MAPPER.writeValueAsString(input);
+        } catch (Exception e) {
+            return String.valueOf(input);
+        }
+    }
+
+    /** 校验请求级工具定义：数量上限、名称格式与唯一性。 */
+    private static List<AgentRequestTool> requireRequestTools(List<AgentRequestTool> requestTools) {
+        if (requestTools == null || requestTools.isEmpty()) {
+            return List.of();
+        }
+        if (requestTools.size() > MAX_REQUEST_TOOLS) {
+            throw new IllegalArgumentException("请求级工具数量不能超过 " + MAX_REQUEST_TOOLS);
+        }
+        Set<String> seen = new HashSet<>();
+        for (AgentRequestTool tool : requestTools) {
+            if (tool == null) {
+                throw new IllegalArgumentException("请求级工具定义不能为空");
+            }
+            if (!tool.name().matches("[A-Za-z][A-Za-z0-9_-]{0,63}")) {
+                throw new IllegalArgumentException(
+                        "请求级工具名称不合法：" + tool.name() + "（仅支持字母开头，长度 1~64，可含数字/_/-）");
+            }
+            if (!seen.add(tool.name())) {
+                throw new IllegalArgumentException("重复的请求级工具名称：" + tool.name());
+            }
+            if (tool.description().length() > 500) {
+                throw new IllegalArgumentException("请求级工具描述不能超过 500 字符：" + tool.name());
+            }
+        }
+        return List.copyOf(requestTools);
+    }
+
+    /** 校验外部执行结果：数量上限、标识唯一与输出长度。 */
+    private static List<AgentExternalExecutionResult> requireExternalExecutions(
+            List<AgentExternalExecutionResult> results) {
+        if (results == null || results.isEmpty()) {
+            return List.of();
+        }
+        if (results.size() > MAX_EXTERNAL_EXECUTIONS) {
+            throw new IllegalArgumentException("外部执行结果数量不能超过 " + MAX_EXTERNAL_EXECUTIONS);
+        }
+        Set<String> seen = new HashSet<>();
+        for (AgentExternalExecutionResult result : results) {
+            if (result == null) {
+                throw new IllegalArgumentException("外部执行结果不能为空");
+            }
+            if (!seen.add(result.toolCallId())) {
+                throw new IllegalArgumentException("重复的外部执行结果：" + result.toolCallId());
+            }
+            if (result.output().length() > MAX_EXTERNAL_OUTPUT_CHARS) {
+                throw new IllegalArgumentException(
+                        "外部执行结果输出不能超过 " + MAX_EXTERNAL_OUTPUT_CHARS + " 字符");
+            }
+        }
+        return List.copyOf(results);
+    }
+
     /** 校验确认决定：数量上限、标识唯一与拒绝原因长度。 */
     private static List<AgentConfirmation> requireConfirmations(List<AgentConfirmation> confirmations) {
         if (confirmations == null || confirmations.isEmpty()) {
@@ -608,35 +841,6 @@ public class ChatRunService {
                 ApiErrorCodes.IDEMPOTENCY_CONFLICT,
                 HttpStatus.CONFLICT,
                 "幂等键已用于不同的创建请求");
-    }
-
-    private void checkCreateRateLimit(String userId, long now) {
-        Deque<Long> timestamps = createTimestamps.computeIfAbsent(userId, key -> new ArrayDeque<>());
-        int limit = Math.max(1, properties.getCreateRateLimitPerMinute());
-        synchronized (timestamps) {
-            evictExpired(timestamps, now);
-            if (timestamps.size() >= limit) {
-                throw new ApiException(
-                        ApiErrorCodes.RATE_LIMITED,
-                        HttpStatus.TOO_MANY_REQUESTS,
-                        "创建任务过于频繁，请稍后重试");
-            }
-        }
-    }
-
-    private void recordCreation(String userId, long now) {
-        Deque<Long> timestamps = createTimestamps.computeIfAbsent(userId, key -> new ArrayDeque<>());
-        synchronized (timestamps) {
-            evictExpired(timestamps, now);
-            timestamps.addLast(now);
-        }
-    }
-
-    private static void evictExpired(Deque<Long> timestamps, long now) {
-        long cutoff = now - RATE_LIMIT_WINDOW_MS;
-        while (!timestamps.isEmpty() && timestamps.peekFirst() <= cutoff) {
-            timestamps.removeFirst();
-        }
     }
 
     /** 入队失败时把 QUEUED run 收敛为 FAILED / ENQUEUE_FAILED，并尽力写失败事件。 */

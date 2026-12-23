@@ -18,6 +18,7 @@ public class AgentMetrics {
 
     private static final String MODEL_DURATION = "agent.model.duration";
     private static final String MODEL_TTFT = "agent.model.ttft";
+    private static final String MODEL_FAILOVER = "agent.model.failover";
     private static final String RUN_DURATION = "agent.run.duration";
 
     private final MeterRegistry registry;
@@ -56,6 +57,21 @@ public class AgentMetrics {
             registry.timer(MODEL_TTFT, Tags.of("model", safeModel))
                     .record(firstTokenNanos, TimeUnit.NANOSECONDS);
         }
+    }
+
+    /**
+     * 记录一次主模型失败切换备用模型的次数。
+     *
+     * @param primaryModel 失败的模型名
+     * @param errorType 错误类型（仅类名）
+     */
+    public void recordModelFailover(String primaryModel, String errorType) {
+        if (registry == null) {
+            return;
+        }
+        String safeModel = primaryModel == null || primaryModel.isBlank() ? "unknown" : primaryModel;
+        String safeError = errorType == null || errorType.isBlank() ? "unknown" : errorType;
+        registry.counter(MODEL_FAILOVER, Tags.of("model", safeModel, "error", safeError)).increment();
     }
 
     /**

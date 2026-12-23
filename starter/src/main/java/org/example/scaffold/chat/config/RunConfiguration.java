@@ -7,23 +7,28 @@ import org.example.scaffold.chat.memory.InMemoryRunEventLog;
 import org.example.scaffold.chat.memory.InMemoryRunQueue;
 import org.example.scaffold.chat.queue.RunQueue;
 import org.example.scaffold.chat.run.ChatRunService;
+import org.example.scaffold.chat.run.StructuredOutputService;
 import org.example.scaffold.chat.sse.RunSseService;
 import org.example.scaffold.chat.worker.RunLeaseManager;
 import org.example.scaffold.chat.worker.RunReaper;
 import org.example.scaffold.chat.worker.RunWorker;
 import org.example.scaffold.chat.worker.WorkerLifecycle;
+import org.example.scaffold.common.ratelimit.RateLimiter;
 import org.example.scaffold.observability.RunMetrics;
 import org.example.scaffold.persistence.message.ConversationMessageStore;
 import org.example.scaffold.persistence.run.AgentRunStore;
 import org.example.scaffold.properties.RetentionProperties;
 import org.example.scaffold.properties.RunProperties;
 import org.example.scaffold.runtime.PendingConfirmationService;
+import org.example.scaffold.runtime.PendingExternalExecutionService;
 import org.example.scaffold.runtime.contract.AgentRuntime;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /**
@@ -40,6 +45,7 @@ import org.springframework.transaction.PlatformTransactionManager;
  */
 @Configuration
 @EnableConfigurationProperties({RunProperties.class, RetentionProperties.class})
+@Import(RateLimiterConfiguration.class)
 public class RunConfiguration {
 
     /** Run 业务服务：创建 / 幂等 / 取消 / 历史消息分页 / 待确认工具调用查询。 */
@@ -53,7 +59,9 @@ public class RunConfiguration {
             RunMetrics runMetrics,
             PlatformTransactionManager transactionManager,
             AttachmentService attachmentService,
-            PendingConfirmationService pendingConfirmationService) {
+            PendingConfirmationService pendingConfirmationService,
+            RateLimiter rateLimiter,
+            PendingExternalExecutionService pendingExternalExecutionService) {
         return new ChatRunService(
                 runStore,
                 messageStore,
@@ -64,7 +72,16 @@ public class RunConfiguration {
                 transactionManager,
                 java.time.Clock.systemUTC(),
                 attachmentService,
-                pendingConfirmationService);
+                pendingConfirmationService,
+                rateLimiter,
+                pendingExternalExecutionService);
+    }
+
+    /** 结构化输出服务：同步按 JSON Schema 调用模型并返回解析结果。 */
+    @Bean
+    public StructuredOutputService structuredOutputService(
+            AgentRuntime agentRuntime, RunProperties properties, ObjectMapper objectMapper) {
+        return new StructuredOutputService(agentRuntime, properties, objectMapper);
     }
 
     /** 租约管理器：续租与 fencing 校验。 */

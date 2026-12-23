@@ -3,8 +3,9 @@ package org.example.scaffold.attachment;
 /**
  * 附件存储策略接口：附件字节的落地与读取全部委托给实现，业务层只认 {@link StoredObject}。
  *
- * <p>当前内置实现为 {@link LocalFileAttachmentStorage}（本地文件系统固定目录）。
- * 后续要支持对象存储、NAS、加密落盘等能力时，只需新增实现并注册为 Spring Bean，
+ * <p>当前内置实现为 {@link LocalFileAttachmentStorage}（本地文件系统固定目录）与
+ * {@link OssAttachmentStorage}（阿里云 OSS 对象存储示例）。
+ * 后续要支持 S3、NAS、加密落盘等能力时，只需新增实现并注册为 Spring Bean，
  * 再把 {@code demo.attachment.storage} 指向该策略名即可，调用方（上传、预览、run 解析）无需改动。
  *
  * <p>实现约定：

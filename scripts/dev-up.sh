@@ -33,6 +33,10 @@ if ! docker compose ps --status running --services | grep -qx 'kafka'; then
   echo "[dev-up] Kafka 未处于运行状态，请执行 docker compose logs kafka 排查" >&2
   exit 1
 fi
+if ! docker compose ps --status running --services | grep -qx 'redis'; then
+  echo "[dev-up] Redis 未处于运行状态，请执行 docker compose logs redis 排查" >&2
+  exit 1
+fi
 
 echo "[dev-up] Kafka 已就绪（${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092}），启动应用（docker profile）..."
 exec mvn -q -pl starter spring-boot:run -Dspring-boot.run.profiles=local

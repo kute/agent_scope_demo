@@ -3,6 +3,7 @@ package org.example.scaffold.redis;
 import io.agentscope.extensions.redis.RedisDistributedStore;
 import io.agentscope.extensions.redis.state.RedisAgentStateStore;
 import io.agentscope.harness.agent.DistributedStore;
+import java.net.URI;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.properties.DistributedStoreProperties;
 import org.example.scaffold.properties.ScaffoldRedisProperties;
@@ -33,7 +34,11 @@ public class ScaffoldRedisConfiguration {
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(prefix = "agentscope.redis", name = "enabled", havingValue = "true")
     public JedisPooled scaffoldJedisPooled(ScaffoldRedisProperties properties) {
-        JedisPooled jedis = new JedisPooled(properties.getUri());
+        long timeoutMillis = properties.getConnectTimeout() == null
+                ? 3000L
+                : Math.max(1L, properties.getConnectTimeout().toMillis());
+        JedisPooled jedis = new JedisPooled(
+                URI.create(properties.getUri()), (int) Math.min(Integer.MAX_VALUE, timeoutMillis));
         try {
             jedis.ping();
         } catch (RuntimeException e) {

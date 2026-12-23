@@ -1,5 +1,7 @@
 package org.example.scaffold.runtime.contract;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -21,6 +23,10 @@ public record AgentRequestTool(
             throw new IllegalArgumentException("工具名称不能为空");
         }
         description = description == null ? "" : description;
-        parameters = parameters == null ? Map.of() : Map.copyOf(parameters);
+        // JSON Schema 允许 null 值（如 default: null），Map.copyOf 会拒绝 null，
+        // 这里保留插入顺序并允许 null 值，避免合法 Schema 在解码/构造时被误判为非法。
+        parameters = parameters == null
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(parameters));
     }
 }

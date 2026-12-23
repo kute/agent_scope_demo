@@ -51,6 +51,7 @@ import io.agentscope.harness.agent.skill.curator.LocalApprovalGate;
 import io.agentscope.harness.agent.skill.curator.RejectAllGate;
 import io.agentscope.harness.agent.skill.curator.SkillCuratorConfig;
 import io.agentscope.harness.agent.skill.curator.SkillPromotionGate;
+import io.agentscope.harness.agent.skill.curator.SkillUsageStore;
 import io.agentscope.harness.agent.skill.curator.SkillVisibilityFilter;
 import io.agentscope.harness.agent.tool.SkillManageConfig;
 import org.example.scaffold.runtime.contract.AgentBuilderExtension;
@@ -292,7 +293,9 @@ public class AgentFactory {
         }
         applyCompaction(builder);
         applyMemory(builder);
-        applySkills(builder, maintenanceMode);
+        BindingSkillVisibilityFilter visibilityFilter =
+                new BindingSkillVisibilityFilter(skillLearningProperties);
+        applySkills(builder, maintenanceMode, visibilityFilter);
         applyPlanMode(builder);
         applyFilesystem(builder);
         applyMcpTools(builder);
@@ -318,7 +321,11 @@ public class AgentFactory {
 
         log.debug("[runtime] 创建 Agent 实例：runId={}，sessionId={}，workspace={}",
                 command.runId(), command.sessionId(), workspace);
-        return builder.build();
+        HarnessAgent agent = builder.build();
+        // 官方可见性过滤器需要 Harness 内部的 SkillUsageStore；构建完成后再绑定，
+        // 否则传入 null 会让白名单/灰度/环境过滤退化为放行全部技能。
+        visibilityFilter.bind(agent.getSkillUsageStore());
+        return agent;
     }
 
     /** 应用上下文压缩与超大工具结果落盘配置（阈值来自 demo.agent.compaction.*，可被管理后台覆盖）。 */
@@ -521,7 +528,10 @@ public class AgentFactory {
     }
 
     /** 应用技能仓库与技能自学习配置（内置 classpath + 技能市场 + 管理页数据库技能；管理后台可按名称取消挂载）。 */
-    private void applySkills(HarnessAgent.Builder builder, boolean maintenanceMode) {
+    private void applySkills(
+            HarnessAgent.Builder builder,
+            boolean maintenanceMode,
+            BindingSkillVisibilityFilter visibilityFilter) {
         if (!properties.isSkillsEnabled()) {
             return;
         }
@@ -542,14 +552,17 @@ public class AgentFactory {
             builder.skillRepository(disabled.isEmpty()
                     ? delegate
                     : new FilteredAgentSkillRepository(delegate, disabled));
-            applySkillLearning(builder, maintenanceMode);
+            applySkillLearning(builder, maintenanceMode, visibilityFilter);
         } catch (IOException e) {
             throw new IllegalStateException("加载 classpath 技能仓库失败", e);
         }
     }
 
     /** 应用技能自学习配置：技能管理工具、晋升门禁、环境/灰度/白名单过滤；后台整理只挂在维护 Agent 上。 */
-    private void applySkillLearning(HarnessAgent.Builder builder, boolean maintenanceMode) {
+    private void applySkillLearning(
+            HarnessAgent.Builder builder,
+            boolean maintenanceMode,
+            BindingSkillVisibilityFilter visibilityFilter) {
         SkillLearningProperties learning = skillLearningProperties;
         if (learning == null || !learning.isEnabled()) {
             return;
@@ -563,7 +576,7 @@ public class AgentFactory {
         SkillPromotionGate gate = "local".equalsIgnoreCase(learning.getPromotionGate())
                 ? new LocalApprovalGate()
                 : new RejectAllGate();
-        builder.enableSkillPromotionGate(gate, buildVisibilityFilter(learning));
+        builder.enableSkillPromotionGate(gate, visibilityFilter);
         builder.environment(learning.getEnvironment());
         SkillLearningProperties.Curator curator = learning.getCurator();
         if (maintenanceMode && curator != null && curator.isEnabled()) {
@@ -578,17 +591,45 @@ public class AgentFactory {
         }
     }
 
-    private SkillVisibilityFilter buildVisibilityFilter(SkillLearningProperties learning) {
+    private static SkillVisibilityFilter buildVisibilityFilter(
+            SkillLearningProperties learning, SkillUsageStore usageStore) {
         List<SkillVisibilityFilter> filters = new ArrayList<>();
-        filters.add(new EnvironmentFilter(learning.getEnvironment(), null));
+        filters.add(new EnvironmentFilter(learning.getEnvironment(), usageStore));
         if (learning.getAllowList() != null && !learning.getAllowList().isEmpty()) {
             filters.add(new AllowListFilter(
-                    Set.copyOf(learning.getAllowList()), null));
+                    Set.copyOf(learning.getAllowList()), usageStore));
         }
         if (learning.getCanaryPercent() > 0) {
-            filters.add(new CanaryFilter(learning.getCanaryPercent(), null));
+            filters.add(new CanaryFilter(learning.getCanaryPercent(), usageStore));
         }
         return filters.size() == 1 ? filters.get(0) : new CompositeFilter(filters);
+    }
+
+    /**
+     * 延迟绑定 {@link SkillUsageStore} 的可见性过滤器：Builder 阶段拿不到 Harness 内部的使用记录存储，
+     * 构建完成后再绑定，保证环境/白名单/灰度过滤真正生效。
+     */
+    private static final class BindingSkillVisibilityFilter implements SkillVisibilityFilter {
+        private final SkillLearningProperties learning;
+        private volatile SkillVisibilityFilter delegate;
+
+        private BindingSkillVisibilityFilter(SkillLearningProperties learning) {
+            this.learning = learning;
+        }
+
+        private void bind(SkillUsageStore usageStore) {
+            if (learning == null || !learning.isEnabled()) {
+                return;
+            }
+            this.delegate = buildVisibilityFilter(learning, usageStore);
+        }
+
+        @Override
+        public List<AgentSkill> filter(
+                List<AgentSkill> skills, io.agentscope.core.agent.RuntimeContext context) {
+            SkillVisibilityFilter current = delegate;
+            return current == null ? skills : current.filter(skills, context);
+        }
     }
 
     /** 存在已启用的数据库技能时，合并成「内置 + 数据库」仓库（同名以数据库版本为准）。 */

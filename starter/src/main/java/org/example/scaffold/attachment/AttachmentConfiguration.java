@@ -16,7 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * 附件能力装配：存储策略、元数据存储与业务服务。
  *
  * <p>存储策略按 {@code demo.attachment.storage} 从容器中挑选：
- * 当前内置 {@code local}（{@link LocalFileAttachmentStorage}）；
+ * 当前内置 {@code local}（{@link LocalFileAttachmentStorage}）与 {@code oss}（{@link OssAttachmentStorage}）；
  * 后续新增策略只需注册新的 {@link AttachmentStorage} Bean 并修改配置值，调用方无需改动。
  * 未匹配到策略时启动即失败，避免运行期才发现配置错误。
  */
@@ -41,6 +41,7 @@ public class AttachmentConfiguration {
 
     /** OSS 存储策略：仅当 {@code demo.attachment.storage=oss} 时注册并校验必要配置。 */
     @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean(AttachmentStorage.class)
     @ConditionalOnProperty(prefix = "demo.attachment", name = "storage", havingValue = "oss")
     public AttachmentStorage ossAttachmentStorage(AttachmentProperties properties) {
         return new OssAttachmentStorage(properties);

@@ -7,6 +7,7 @@ import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import java.net.URI;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.properties.ObservabilityProperties;
 
@@ -28,9 +29,7 @@ public class OtelSdkLifecycle implements AutoCloseable {
      */
     public OtelSdkLifecycle(ObservabilityProperties properties) {
         ObservabilityProperties.Otel otel = properties.getOtel();
-        String endpoint = otel.getEndpoint() == null || otel.getEndpoint().isBlank()
-                ? "http://localhost:4318/v1/traces"
-                : otel.getEndpoint().trim();
+        String endpoint = normalizeEndpoint(otel.getEndpoint());
         var exporterBuilder = OtlpHttpSpanExporter.builder()
                 .setEndpoint(endpoint)
                 .setTimeout(otel.getTimeout());
@@ -51,6 +50,30 @@ public class OtelSdkLifecycle implements AutoCloseable {
                 endpoint,
                 otel.getServiceName(),
                 otel.getHeaders() == null ? 0 : otel.getHeaders().size());
+    }
+
+    /**
+     * 归一化 OTLP HTTP endpoint：标准环境变量 {@code OTEL_EXPORTER_OTLP_ENDPOINT} 通常只给基础地址，
+     * 这里在路径为空时补齐 {@code /v1/traces}；已显式指定完整路径时保持原样。
+     */
+    static String normalizeEndpoint(String raw) {
+        String endpoint = raw == null || raw.isBlank()
+                ? "http://localhost:4318/v1/traces"
+                : raw.trim();
+        String trimmed = endpoint.replaceAll("/+$", "");
+        if (trimmed.endsWith("/v1/traces")) {
+            return trimmed;
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String path = uri.getPath();
+            if (path == null || path.isBlank() || "/".equals(path)) {
+                return trimmed + "/v1/traces";
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 非法 URL 保留原值，由 exporter 构建阶段抛出明确错误
+        }
+        return trimmed;
     }
 
     @Override

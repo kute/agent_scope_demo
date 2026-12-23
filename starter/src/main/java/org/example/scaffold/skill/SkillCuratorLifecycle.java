@@ -1,6 +1,9 @@
 package org.example.scaffold.skill;
 
 import io.agentscope.harness.agent.HarnessAgent;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.properties.SkillLearningProperties;
 import org.example.scaffold.runtime.AgentFactory;
@@ -19,6 +22,7 @@ public class SkillCuratorLifecycle implements SmartLifecycle {
     private final AgentFactory agentFactory;
     private final SkillLearningProperties properties;
     private volatile HarnessAgent maintenanceAgent;
+    private volatile ScheduledExecutorService scheduler;
     private volatile boolean running;
 
     /**
@@ -52,14 +56,29 @@ public class SkillCuratorLifecycle implements SmartLifecycle {
                 java.util.List.of(),
                 java.util.List.of());
         this.maintenanceAgent = agentFactory.createMaintenanceAgent(command);
+        int intervalHours = Math.max(1, properties.getCurator().getIntervalHours());
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "skill-curator-maintenance");
+            thread.setDaemon(true);
+            return thread;
+        });
+        this.scheduler = executor;
         this.running = true;
-        log.info("[skill] 技能后台整理维护 Agent 已启动：intervalHours={}",
-                properties.getCurator().getIntervalHours());
+        // SkillCuratorMiddleware 只在 Agent 调用完成时触发；维护 Agent 不会收到用户消息，
+        // 因此必须由生命周期组件按周期主动调用 runCuratorOnce()，否则后台整理永远不会执行。
+        executor.scheduleWithFixedDelay(
+                this::runCuratorOnce, 0, intervalHours, TimeUnit.HOURS);
+        log.info("[skill] 技能后台整理维护 Agent 已启动：intervalHours={}", intervalHours);
     }
 
     @Override
     public synchronized void stop() {
         running = false;
+        ScheduledExecutorService executor = scheduler;
+        scheduler = null;
+        if (executor != null) {
+            executor.shutdownNow();
+        }
         HarnessAgent agent = maintenanceAgent;
         maintenanceAgent = null;
         if (agent != null) {
@@ -69,6 +88,26 @@ public class SkillCuratorLifecycle implements SmartLifecycle {
             } catch (Exception e) {
                 log.warn("[skill] 技能后台整理维护 Agent 关闭失败：{}", e.getClass().getSimpleName());
             }
+        }
+    }
+
+    /** 执行一次后台整理；由调度线程周期触发，失败只记录告警不影响后续调度。 */
+    void runCuratorOnce() {
+        HarnessAgent agent = maintenanceAgent;
+        if (!running || agent == null) {
+            return;
+        }
+        try {
+            var report = agent.runCuratorOnce();
+            if (report == null) {
+                return;
+            }
+            report.subscribe(
+                    value -> log.info("[skill] 技能后台整理完成：report={}", value),
+                    error -> log.warn("[skill] 技能后台整理执行失败：error={}",
+                            error.getClass().getSimpleName()));
+        } catch (RuntimeException e) {
+            log.warn("[skill] 技能后台整理触发失败：error={}", e.getClass().getSimpleName());
         }
     }
 

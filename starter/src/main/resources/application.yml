@@ -18,6 +18,18 @@
 server:
   port: ${SERVER_PORT:8081}
 
+# Actuator 端点暴露：默认只开放健康检查与 Prometheus 抓取；Prometheus 导出由
+# demo.observability.metrics.prometheus-enabled 控制，关闭时不会创建 PrometheusMeterRegistry。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: ${MANAGEMENT_ENDPOINTS_INCLUDE:health,info,prometheus}
+  prometheus:
+    metrics:
+      export:
+        enabled: ${DEMO_OBSERVABILITY_PROMETHEUS_ENABLED:false}
+
 spring:
   application:
     name: agent-score-demo

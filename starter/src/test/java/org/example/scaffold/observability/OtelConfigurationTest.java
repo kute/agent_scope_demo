@@ -52,6 +52,20 @@ class OtelConfigurationTest {
     }
 
     @Test
+    void shouldNormalizeOtlpEndpoint() {
+        assertThat(OtelSdkLifecycle.normalizeEndpoint(null))
+                .isEqualTo("http://localhost:4318/v1/traces");
+        assertThat(OtelSdkLifecycle.normalizeEndpoint("http://collector:4318"))
+                .isEqualTo("http://collector:4318/v1/traces");
+        assertThat(OtelSdkLifecycle.normalizeEndpoint("http://collector:4318/"))
+                .isEqualTo("http://collector:4318/v1/traces");
+        assertThat(OtelSdkLifecycle.normalizeEndpoint("http://collector:4318/v1/traces"))
+                .isEqualTo("http://collector:4318/v1/traces");
+        assertThat(OtelSdkLifecycle.normalizeEndpoint("http://collector:4318/custom/path"))
+                .isEqualTo("http://collector:4318/custom/path");
+    }
+
+    @Test
     void shouldKeepOtelDisabledWhenExplicitFalse() {
         contextRunner
                 .withPropertyValues("demo.observability.otel.enabled=false")

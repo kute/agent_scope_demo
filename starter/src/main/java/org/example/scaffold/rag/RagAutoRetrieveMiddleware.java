@@ -16,6 +16,7 @@ import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.example.scaffold.properties.RagProperties;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /**
  * RAG 自动检索中间件：在每次 Agent 调用前按最新用户输入检索知识并注入临时上下文消息。
@@ -53,6 +54,13 @@ public class RagAutoRetrieveMiddleware implements MiddlewareBase {
             return next.apply(input);
         }
         return knowledge.retrieve(query, retrieveConfig)
+                // 只捕获检索阶段的异常并降级重试一次；下游 Agent 执行异常必须原样透传，
+                // 否则 onErrorResume 会把同一轮输入再次交给 next，造成重复模型调用与副作用。
+                .onErrorResume(error -> {
+                    log.warn("[rag] 自动检索失败，沿用原始输入：error={}",
+                            error.getClass().getSimpleName());
+                    return Mono.just(List.of());
+                })
                 .defaultIfEmpty(List.of())
                 .flatMapMany(docs -> {
                     if (docs == null || docs.isEmpty()) {
@@ -67,11 +75,6 @@ public class RagAutoRetrieveMiddleware implements MiddlewareBase {
                             .build());
                     messages.addAll(input.msgs());
                     return next.apply(new AgentInput(messages));
-                })
-                .onErrorResume(error -> {
-                    log.warn("[rag] 自动检索失败，沿用原始输入：error={}",
-                            error.getClass().getSimpleName());
-                    return next.apply(input);
                 });
     }
 

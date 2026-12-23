@@ -60,35 +60,41 @@ public class ChannelGatewayLifecycle implements SmartLifecycle {
             return;
         }
         validate(configured);
-        GatewayBootstrap.Builder builder = GatewayBootstrap.builder();
-        Map<String, HarnessAgent> agentMap = new LinkedHashMap<>();
-        for (ChannelProperties.Channel channel : configured) {
-            String agentId = channel.getAgentId();
-            if (!agentMap.containsKey(agentId)) {
-                HarnessAgent agent = agentFactory.create(new AgentCommand(
-                        "channel-agent-" + agentId,
-                        "channel-" + agentId,
-                        "channel",
-                        "",
-                        null,
-                        List.of(),
-                        List.of()));
-                agentMap.put(agentId, agent);
-                agents.add(agent);
+        try {
+            GatewayBootstrap.Builder builder = GatewayBootstrap.builder();
+            Map<String, HarnessAgent> agentMap = new LinkedHashMap<>();
+            for (ChannelProperties.Channel channel : configured) {
+                String agentId = channel.getAgentId();
+                if (!agentMap.containsKey(agentId)) {
+                    HarnessAgent agent = agentFactory.create(new AgentCommand(
+                            "channel-agent-" + agentId,
+                            "channel-" + agentId,
+                            "channel",
+                            "",
+                            null,
+                            List.of(),
+                            List.of()));
+                    agentMap.put(agentId, agent);
+                    agents.add(agent);
+                }
             }
+            String mainAgentId = agentMap.keySet().iterator().next();
+            builder.mainAgent(mainAgentId);
+            agentMap.forEach(builder::agent);
+            List<Channel> channels = new ArrayList<>(configured.size());
+            for (ChannelProperties.Channel channel : configured) {
+                channels.add(createChannel(channel));
+            }
+            builder.channel(channels.toArray(new Channel[0]));
+            this.bootstrap = builder.build().start();
+            this.running = true;
+            log.info("[channel] 渠道网关已启动：channels={}，agents={}",
+                    channels.size(), agentMap.size());
+        } catch (RuntimeException e) {
+            // 启动失败时释放已创建的 Agent，避免 SmartLifecycle 启动异常后遗留资源。
+            closeAgents();
+            throw e;
         }
-        String mainAgentId = agentMap.keySet().iterator().next();
-        builder.mainAgent(mainAgentId);
-        agentMap.forEach(builder::agent);
-        List<Channel> channels = new ArrayList<>(configured.size());
-        for (ChannelProperties.Channel channel : configured) {
-            channels.add(createChannel(channel));
-        }
-        builder.channel(channels.toArray(new Channel[0]));
-        this.bootstrap = builder.build().start();
-        this.running = true;
-        log.info("[channel] 渠道网关已启动：channels={}，agents={}",
-                channels.size(), agentMap.size());
     }
 
     @Override
@@ -103,6 +109,11 @@ public class ChannelGatewayLifecycle implements SmartLifecycle {
                 log.warn("[channel] 渠道网关停止失败：{}", e.getClass().getSimpleName());
             }
         }
+        closeAgents();
+    }
+
+    /** 关闭并清空已创建的渠道 Agent。 */
+    private void closeAgents() {
         for (HarnessAgent agent : agents) {
             try {
                 agent.close();

@@ -87,7 +87,10 @@ public class CompositeSkillRepository implements AgentSkillRepository {
 
     @Override
     public void setWriteable(boolean writeable) {
-        writableDelegate().setWriteable(writeable);
+        AgentSkillRepository target = writableDelegate();
+        if (target != null) {
+            target.setWriteable(writeable);
+        }
     }
 
     @Override

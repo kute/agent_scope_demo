@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -18,6 +19,7 @@ import org.example.scaffold.properties.SkillLearningProperties;
 import org.example.scaffold.properties.SkillMarketProperties;
 import org.example.scaffold.runtime.AgentFactory;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
 
 /** 技能市场与技能整理组件测试：配置校验、仓库合并与维护 Agent 生命周期。 */
 class SkillComponentsTest {
@@ -78,6 +80,7 @@ class SkillComponentsTest {
         AgentFactory factory = mock(AgentFactory.class);
         HarnessAgent agent = mock(HarnessAgent.class);
         when(factory.createMaintenanceAgent(org.mockito.ArgumentMatchers.any())).thenReturn(agent);
+        when(agent.runCuratorOnce()).thenReturn(Mono.empty());
 
         SkillLearningProperties disabledCurator = new SkillLearningProperties();
         disabledCurator.setEnabled(true);
@@ -94,9 +97,19 @@ class SkillComponentsTest {
         SkillCuratorLifecycle lifecycle = new SkillCuratorLifecycle(factory, enabledCurator);
         lifecycle.start();
         verify(factory).createMaintenanceAgent(org.mockito.ArgumentMatchers.any());
+        verify(agent, timeout(1000)).runCuratorOnce();
         lifecycle.stop();
         verify(agent).close();
         assertFalse(lifecycle.isRunning());
+    }
+
+    @Test
+    void shouldIgnoreSetWriteableWhenNoWritableDelegate() {
+        AgentSkillRepository readOnly = mock(AgentSkillRepository.class);
+        when(readOnly.isWriteable()).thenReturn(false);
+        CompositeSkillRepository composite = new CompositeSkillRepository(List.of(readOnly));
+        composite.setWriteable(true);
+        assertFalse(composite.isWriteable());
     }
 
     private static AgentSkillRepository repository(String... names) {

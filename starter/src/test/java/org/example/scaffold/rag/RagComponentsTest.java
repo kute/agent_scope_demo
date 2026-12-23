@@ -17,6 +17,7 @@ import io.agentscope.core.rag.model.RetrieveConfig;
 import io.agentscope.core.tool.Toolkit;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.example.scaffold.properties.RagProperties;
 import org.junit.jupiter.api.Test;
@@ -99,6 +100,24 @@ class RagComponentsTest {
 
         assertEquals(1, captured.get().msgs().size());
         assertEquals("问题", captured.get().msgs().get(0).getTextContent());
+    }
+
+    @Test
+    void shouldNotRetryDownstreamWhenAgentFails() {
+        RagAutoRetrieveMiddleware middleware =
+                new RagAutoRetrieveMiddleware(knowledge(List.of(doc("a.md", "知识片段"))), new RagProperties());
+        AtomicInteger calls = new AtomicInteger();
+        Msg user = Msg.builder().role(MsgRole.USER).textContent("问题").build();
+
+        assertThrows(RuntimeException.class, () -> middleware
+                .onAgent(null, null, new AgentInput(List.of(user)), input -> {
+                    calls.incrementAndGet();
+                    return Flux.error(new IllegalStateException("下游失败"));
+                })
+                .collectList()
+                .block());
+
+        assertEquals(1, calls.get());
     }
 
     @Test

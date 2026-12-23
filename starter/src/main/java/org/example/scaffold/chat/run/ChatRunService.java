@@ -416,6 +416,9 @@ public class ChatRunService {
         List<AgentRequestTool> tools = requireRequestTools(requestTools);
         List<AgentExternalExecutionResult> externalResults =
                 requireExternalExecutions(externalExecutions);
+        if (!decisions.isEmpty() && !externalResults.isEmpty()) {
+            throw new IllegalArgumentException("确认决定与外部执行结果不能同时提交");
+        }
         String effectiveInput = input == null ? "" : input;
         if (effectiveInput.isBlank()) {
             if (!decisions.isEmpty()) {
@@ -445,7 +448,7 @@ public class ChatRunService {
         // 1. 幂等重放：同一用户同一幂等键且请求一致时直接返回已有 run（不占用限流配额）。
         Optional<AgentRunRecord> existing = runStore.findByIdempotencyKey(owner, key);
         if (existing.isPresent()) {
-            return resolveIdempotent(existing.get(), session, effectiveInput);
+            return resolveIdempotent(existing.get(), session, effectiveInput, metadataJson);
         }
 
         // 2. 限流与活跃数校验：原子占用一次配额，幂等重放不占配额。
@@ -517,7 +520,7 @@ public class ChatRunService {
             // 并发创建触发唯一约束：回查幂等键或会话活跃 run，映射为稳定业务错误。
             Optional<AgentRunRecord> conflict = runStore.findByIdempotencyKey(owner, key);
             if (conflict.isPresent()) {
-                return resolveIdempotent(conflict.get(), session, effectiveInput);
+                return resolveIdempotent(conflict.get(), session, effectiveInput, metadataJson);
             }
             Optional<AgentRunRecord> active = runStore.findActiveBySession(session);
             if (active.isPresent()) {
@@ -827,12 +830,14 @@ public class ChatRunService {
 
     /** 幂等命中：请求一致返回已有 run，否则抛出 409。 */
     private CreateOutcome resolveIdempotent(
-            AgentRunRecord existing, String sessionId, String input) {
+            AgentRunRecord existing, String sessionId, String input, String metadataJson) {
         boolean sameSession = existing.sessionId().equals(sessionId);
         boolean sameInput = false;
         if (sameSession && existing.inputMessageId() != null) {
             Optional<ConversationMessage> message = messageStore.findById(existing.inputMessageId());
-            sameInput = message.isPresent() && Objects.equals(message.get().content(), input);
+            sameInput = message.isPresent()
+                    && Objects.equals(message.get().content(), input)
+                    && Objects.equals(message.get().metadataJson(), metadataJson);
         }
         if (sameSession && sameInput) {
             return new CreateOutcome(existing, false);

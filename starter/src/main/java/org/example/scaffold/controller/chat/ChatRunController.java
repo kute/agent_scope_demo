@@ -223,8 +223,13 @@ public class ChatRunController {
             return List.of();
         }
         return requests.stream()
-                .map(item -> new AgentConfirmation(
-                        item.toolCallId(), Boolean.TRUE.equals(item.confirmed()), item.reason()))
+                .map(item -> {
+                    if (item == null) {
+                        throw new IllegalArgumentException("确认决定不能为空");
+                    }
+                    return new AgentConfirmation(
+                            item.toolCallId(), Boolean.TRUE.equals(item.confirmed()), item.reason());
+                })
                 .toList();
     }
 
@@ -234,8 +239,13 @@ public class ChatRunController {
             return List.of();
         }
         return requests.stream()
-                .map(item -> new AgentRequestTool(
-                        item.name(), item.description(), item.parameters()))
+                .map(item -> {
+                    if (item == null) {
+                        throw new IllegalArgumentException("请求级工具定义不能为空");
+                    }
+                    return new AgentRequestTool(
+                            item.name(), item.description(), item.parameters());
+                })
                 .toList();
     }
 
@@ -246,11 +256,16 @@ public class ChatRunController {
             return List.of();
         }
         return requests.stream()
-                .map(item -> new AgentExternalExecutionResult(
-                        item.toolCallId(),
-                        item.name(),
-                        item.output(),
-                        item.success() == null || item.success()))
+                .map(item -> {
+                    if (item == null) {
+                        throw new IllegalArgumentException("外部执行结果不能为空");
+                    }
+                    return new AgentExternalExecutionResult(
+                            item.toolCallId(),
+                            item.name(),
+                            item.output(),
+                            item.success() == null || item.success());
+                })
                 .toList();
     }
 

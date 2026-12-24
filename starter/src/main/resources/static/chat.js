@@ -2195,6 +2195,13 @@
       interruptAndSend().catch((error) => showError('中断并发送失败：' + (error.message || error)));
     });
     el.newChat.addEventListener('click', startNewChat);
+    el.send.addEventListener('click', () => {
+      const ripple = document.createElement('span');
+      ripple.className = 'ripple';
+      ripple.setAttribute('aria-hidden', 'true');
+      el.send.append(ripple);
+      window.setTimeout(() => ripple.remove(), 620);
+    });
     el.search.addEventListener('input', () => {
       state.search = el.search.value;
       renderSessions();

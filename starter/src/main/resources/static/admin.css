@@ -1,81 +1,85 @@
 /* ============================================================================
- * Agent 管理后台样式
- * 与聊天页共用同一套设计令牌、背景氛围（极光 + 细网格 + 噪点）与动效语言：
- *   - 自动跟随系统浅色 / 深色（color-scheme + light-dark()）
- *   - 原生 HTML / CSS / JS，零外部依赖，离线可用
- *   - 遵循 Chrome Modern Web Guidance：对比度、深色模式、排版、:has()、
- *     CSS 嵌套、@starting-style、prefers-reduced-motion、焦点可见性
+ * Agent 管理后台样式 — 与聊天页同一套「观测台」设计系统
+ *   - 冷雾纸底 + 玉青信号 + 黄铜注意力 + 宋体标题 + 孔径光环
+ *   - 仪表轨导航 / 圆角内容工作台 / 滚动收缩的玻璃头部 / 分层卡片
+ *   - 自动跟随系统浅色 / 深色（color-scheme + light-dark()），零外部依赖
  * ========================================================================== */
 
 :root {
   color-scheme: light dark;
-  accent-color: light-dark(#2563eb, #8ab4ff);
+  accent-color: light-dark(#0c7a6b, #5ad6bc);
 
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
+  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-display: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'STSong', 'SimSun', serif;
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
-  /* 品牌与强调色 */
-  --primary: light-dark(#2563eb, #8ab4ff);
-  --primary-hover: light-dark(#1d4ed8, #a6c6ff);
-  --primary-soft: light-dark(#eef4ff, #16233f);
-  --primary-border: light-dark(#c7d9ff, #2c4470);
-  --primary-solid: light-dark(#2563eb, #8ab4ff);
-  --primary-solid-hover: light-dark(#1d4ed8, #a6c6ff);
-  --on-primary: light-dark(#ffffff, #0a1222);
+  /* 信号色：玉青（主）/ 黄铜（注意）/ 朱陶（警示） */
+  --primary: light-dark(#0b7264, #5ad6bc);
+  --primary-hover: light-dark(#095e53, #7ae3cc);
+  --primary-soft: light-dark(#e2f3ef, #10322d);
+  --primary-border: light-dark(#b4ddd4, #21514a);
+  --primary-solid: light-dark(#0c7a6b, #47c9ae);
+  --primary-solid-hover: light-dark(#0a655a, #63d9c0);
+  --on-primary: light-dark(#ffffff, #04201c);
 
-  /* 背景氛围（极光光晕 + 细网格 + 噪点纹理） */
-  --bg-base: light-dark(#eef2fb, #060a12);
-  --bg-aurora-1: light-dark(rgba(59, 130, 246, 0.2), rgba(59, 130, 246, 0.28));
-  --bg-aurora-2: light-dark(rgba(139, 92, 246, 0.14), rgba(139, 92, 246, 0.22));
-  --bg-aurora-3: light-dark(rgba(20, 184, 166, 0.13), rgba(20, 184, 166, 0.17));
-  --bg-grid: light-dark(rgba(15, 23, 42, 0.045), rgba(148, 163, 184, 0.075));
+  --brass: light-dark(#985a12, #e9b25e);
+  --brass-soft: light-dark(#f9eedc, #33260f);
+  --brass-border: light-dark(#e6c68f, #5c431d);
+  --brass-solid: light-dark(#b06a17, #f0b558);
+
+  --danger: light-dark(#b93a2c, #f2907f);
+  --danger-solid: light-dark(#be3a2b, #e36a58);
+  --on-danger: light-dark(#ffffff, #200705);
+  --warning: light-dark(#985a12, #e9b25e);
+  --success: light-dark(#0b7264, #5ad6bc);
+  --success-soft: light-dark(#e2f3ef, #10322d);
+  --success-border: light-dark(#b4ddd4, #21514a);
+
+  /* 背景氛围 */
+  --bg-base: light-dark(#e9eef0, #060b0e);
+  --bg-glow-1: light-dark(rgba(12, 122, 107, 0.2), rgba(74, 205, 180, 0.18));
+  --bg-glow-2: light-dark(rgba(176, 106, 23, 0.13), rgba(240, 181, 88, 0.11));
+  --bg-glow-3: light-dark(rgba(30, 78, 96, 0.14), rgba(38, 120, 130, 0.2));
+  --bg-grid: light-dark(rgba(12, 46, 46, 0.055), rgba(150, 200, 196, 0.065));
   --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
 
   /* 表面与层次 */
-  --surface-page: light-dark(#f5f7fd, #080c16);
-  --surface-sidebar: light-dark(#eef2fa, #0a0f1a);
-  --surface-glass: light-dark(rgba(255, 255, 255, 0.72), rgba(15, 22, 38, 0.64));
-  --surface-card: light-dark(#ffffff, #111827);
-  --surface-elevated: light-dark(#ffffff, #151d2f);
-  --surface-subtle: light-dark(#f3f6fc, #141b2c);
-  --surface-hover: light-dark(#eaf0fa, #1b2438);
-  --surface-active: light-dark(#e3edff, #1a2a4a);
-  --surface-code: light-dark(#f4f7fc, #0c1220);
-  --surface-inline-code: light-dark(#edf1f9, #1b2438);
-  --surface-input: light-dark(#ffffff, #0f1523);
+  --surface-page: light-dark(#f2f5f6, #0a1014);
+  --surface-sidebar: light-dark(rgba(248, 251, 251, 0.72), rgba(13, 22, 27, 0.74));
+  --surface-glass: light-dark(rgba(255, 255, 255, 0.72), rgba(17, 28, 34, 0.66));
+  --surface-card: light-dark(#ffffff, #111b21);
+  --surface-elevated: light-dark(#ffffff, #152129);
+  --surface-subtle: light-dark(#eef3f4, #0f1a20);
+  --surface-hover: light-dark(#e6eef0, #16262e);
+  --surface-active: light-dark(#d9efea, #11352f);
+  --surface-code: light-dark(#eff4f5, #08121a);
+  --surface-inline-code: light-dark(#e9eff1, #17262e);
+  --surface-input: light-dark(#ffffff, #0d171d);
 
   /* 描边 */
-  --border: light-dark(#e3e8f2, #222c42);
-  --border-strong: light-dark(#cbd5e6, #33415e);
-  --border-subtle: light-dark(#edf1f7, #1a2235);
+  --border: light-dark(#d7e1e3, #1e2f38);
+  --border-strong: light-dark(#b8c8cc, #2e4450);
+  --border-subtle: light-dark(#e5ecee, #16242c);
+  --border-glow: light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.06));
 
   /* 文本 */
-  --text: light-dark(#1c2434, #e4e9f5);
-  --text-strong: light-dark(#0d1424, #f7f9ff);
-  --text-secondary: light-dark(#4d5b73, #a3b0c8);
-  --text-muted: light-dark(#5f6e87, #7f8da8);
-  --text-placeholder: light-dark(#64748b, #7c8aa3);
-
-  /* 语义色 */
-  --success: light-dark(#15803d, #4ade80);
-  --success-soft: light-dark(#ecfdf3, #0f2a1c);
-  --success-border: light-dark(#bbf7d0, #1f5136);
-  --danger: light-dark(#dc2626, #f87171);
-  --danger-solid: light-dark(#dc2626, #f87171);
-  --on-danger: light-dark(#ffffff, #1a0808);
-  --warning: light-dark(#b45309, #fbbf24);
+  --text: light-dark(#17252c, #e3ecef);
+  --text-strong: light-dark(#081216, #f5fbfa);
+  --text-secondary: light-dark(#465762, #a7b9c1);
+  --text-muted: light-dark(#5a6b76, #8b9ea8);
+  --text-placeholder: light-dark(#6b7c87, #7f929c);
 
   /* 阴影与焦点 */
-  --shadow-xs: 0 1px 2px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.35));
-  --shadow-sm: 0 1px 2px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.35)),
-    0 2px 6px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.28));
-  --shadow-md: 0 10px 30px -14px light-dark(rgba(15, 23, 42, 0.22), rgba(0, 0, 0, 0.65)),
-    0 2px 8px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.3));
-  --shadow-lg: 0 28px 70px -24px light-dark(rgba(15, 23, 42, 0.32), rgba(0, 0, 0, 0.8)),
-    0 4px 14px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.4));
-  --shadow-focus: 0 0 0 3px light-dark(rgba(37, 99, 235, 0.16), rgba(138, 180, 255, 0.26));
-  --focus-ring: light-dark(rgba(37, 99, 235, 0.55), rgba(138, 180, 255, 0.7));
+  --shadow-xs: 0 1px 2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.4));
+  --shadow-sm: 0 1px 2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.4)),
+    0 2px 8px -2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.3));
+  --shadow-md: 0 18px 40px -24px light-dark(rgba(8, 34, 36, 0.34), rgba(0, 0, 0, 0.8)),
+    0 2px 8px -4px light-dark(rgba(8, 34, 36, 0.1), rgba(0, 0, 0, 0.4));
+  --shadow-lg: 0 40px 90px -34px light-dark(rgba(8, 34, 36, 0.45), rgba(0, 0, 0, 0.92)),
+    0 6px 18px -8px light-dark(rgba(8, 34, 36, 0.12), rgba(0, 0, 0, 0.5));
+  --shadow-focus: 0 0 0 3px light-dark(rgba(12, 122, 107, 0.18), rgba(90, 214, 188, 0.26));
+  --focus-ring: light-dark(rgba(12, 122, 107, 0.5), rgba(90, 214, 188, 0.7));
 
   --radius-sm: 8px;
   --radius: 12px;
@@ -110,9 +114,9 @@ body {
   line-height: 1.6;
   color: var(--text);
   background:
-    radial-gradient(46% 42% at 12% 0%, var(--bg-aurora-1), transparent 70%),
-    radial-gradient(40% 38% at 88% 6%, var(--bg-aurora-2), transparent 72%),
-    radial-gradient(50% 44% at 50% 100%, var(--bg-aurora-3), transparent 72%),
+    radial-gradient(42% 38% at 8% -4%, var(--bg-glow-1), transparent 70%),
+    radial-gradient(38% 34% at 92% 4%, var(--bg-glow-2), transparent 72%),
+    radial-gradient(46% 40% at 50% 104%, var(--bg-glow-3), transparent 72%),
     var(--bg-base);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
@@ -131,15 +135,15 @@ body::before {
     linear-gradient(var(--bg-grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px),
     var(--noise);
-  background-size: 46px 46px, 46px 46px, 140px 140px;
+  background-size: 42px 42px, 42px 42px, 140px 140px;
   background-position: center top, center top, 0 0;
-  -webkit-mask-image: radial-gradient(130% 95% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 80%);
-  mask-image: radial-gradient(130% 95% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 80%);
-  opacity: 0.85;
+  -webkit-mask-image: radial-gradient(140% 100% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.55) 48%, transparent 84%);
+  mask-image: radial-gradient(140% 100% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.55) 48%, transparent 84%);
+  opacity: 0.9;
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--primary) 26%, transparent);
+  background: color-mix(in oklab, var(--primary) 28%, transparent);
 }
 
 button,
@@ -154,8 +158,7 @@ button {
   cursor: pointer;
 }
 
-/* 必须显式声明：.login / .admin 等带有 display 的作者样式会盖掉 UA 的 [hidden] { display: none }，
-   缺少此规则时切换 hidden 属性不会产生任何视觉变化（登录成功后页面不跳转）。 */
+/* 必须显式声明：.login / .admin 等带有 display 的作者样式会盖掉 UA 的 [hidden] { display: none } */
 [hidden] {
   display: none !important;
 }
@@ -199,7 +202,7 @@ code {
   }
 
   &:disabled {
-    opacity: 0.5;
+    opacity: 0.45;
     cursor: not-allowed;
   }
 
@@ -214,17 +217,19 @@ code {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--primary-solid), var(--primary-solid-hover));
+  background:
+    radial-gradient(120% 140% at 10% 0%, rgba(255, 255, 255, 0.22), transparent 45%),
+    linear-gradient(135deg, var(--primary-solid), var(--primary-solid-hover));
   color: var(--on-primary);
   font-weight: 600;
-  box-shadow: 0 6px 16px -8px color-mix(in oklab, var(--primary-solid) 70%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow: 0 8px 18px -10px color-mix(in oklab, var(--primary-solid) 72%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
 
   &:not(:disabled):hover {
-    filter: brightness(1.04);
+    filter: brightness(1.05);
     translate: 0 -1px;
-    box-shadow: 0 10px 22px -10px color-mix(in oklab, var(--primary-solid) 75%, transparent),
-      inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    box-shadow: 0 12px 24px -12px color-mix(in oklab, var(--primary-solid) 78%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24);
   }
 }
 
@@ -247,7 +252,7 @@ code {
   font-weight: 600;
 
   &:not(:disabled):hover {
-    filter: brightness(1.05);
+    filter: brightness(1.06);
     translate: 0 -1px;
   }
 }
@@ -264,6 +269,7 @@ code {
 /* ========== 品牌标识 ========== */
 
 .brand-symbol {
+  position: relative;
   flex: 0 0 auto;
   width: 36px;
   height: 36px;
@@ -272,48 +278,110 @@ code {
   align-items: center;
   justify-content: center;
   color: var(--on-primary);
-  background: linear-gradient(135deg, var(--primary-solid), var(--primary-solid-hover), var(--primary-solid));
-  background-size: 200% 200%;
-  box-shadow: 0 6px 16px -6px color-mix(in oklab, var(--primary-solid) 65%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  background:
+    radial-gradient(120% 120% at 20% 0%, rgba(255, 255, 255, 0.32), transparent 46%),
+    linear-gradient(140deg, var(--primary-solid), var(--primary-solid-hover));
+  box-shadow: 0 8px 18px -8px color-mix(in oklab, var(--primary-solid) 70%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  overflow: hidden;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -40%;
+    background: conic-gradient(from 0deg, transparent 0 60%, rgba(255, 255, 255, 0.35) 78%, transparent 88%);
+    animation: sheen-spin 9s linear infinite;
+    pointer-events: none;
+  }
 }
 
-/* ========== 登录 ========== */
+/* ========== 登录：孔径光环 + 宋体标题 + 玻璃卡 ========== */
 
 .login {
+  position: relative;
+  isolation: isolate;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
+  overflow: hidden;
+
+  /* 标志性的孔径光环：与聊天页空状态同一语言 */
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 50%;
+    left: 50%;
+    width: min(680px, 120vw);
+    aspect-ratio: 1;
+    translate: -50% -54%;
+    border-radius: 50%;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0 8%,
+      color-mix(in oklab, var(--primary) 60%, transparent) 20%,
+      transparent 32%,
+      color-mix(in oklab, var(--brass-solid) 55%, transparent) 46%,
+      transparent 58%,
+      color-mix(in oklab, var(--primary) 45%, transparent) 74%,
+      transparent 86%
+    );
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px) 99%, transparent);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px) 99%, transparent);
+    opacity: 0.65;
+    animation: aperture-spin 30s linear infinite;
+    pointer-events: none;
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 50%;
+    left: 50%;
+    width: min(520px, 100vw);
+    aspect-ratio: 1;
+    translate: -50% -54%;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      color-mix(in oklab, var(--primary) 16%, transparent) 0%,
+      color-mix(in oklab, var(--primary) 5%, transparent) 44%,
+      transparent 72%
+    );
+    filter: blur(14px);
+    pointer-events: none;
+  }
 }
 
 .login-card {
   position: relative;
   width: 100%;
-  max-width: 400px;
+  max-width: 404px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 30px 30px 24px;
+  padding: 32px 30px 24px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  border-radius: 24px;
   background: linear-gradient(
     180deg,
-    color-mix(in oklab, var(--surface-elevated) 94%, transparent),
-    color-mix(in oklab, var(--surface-card) 88%, transparent)
+    color-mix(in oklab, var(--surface-elevated) 88%, transparent),
+    color-mix(in oklab, var(--surface-card) 78%, transparent)
   );
-  backdrop-filter: blur(18px) saturate(1.15);
-  box-shadow: var(--shadow-lg), inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.05));
+  backdrop-filter: blur(22px) saturate(1.2);
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--border-glow);
   overflow: hidden;
 
   &::before {
     content: '';
     position: absolute;
     inset: 0 0 auto;
-    height: 3px;
-    background: linear-gradient(90deg, transparent, var(--primary-solid), transparent);
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--primary), var(--brass-solid), transparent);
     opacity: 0.85;
   }
 }
@@ -325,8 +393,8 @@ code {
   margin-bottom: 2px;
 
   .brand-symbol {
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
     border-radius: 14px;
   }
 }
@@ -339,9 +407,10 @@ code {
 
   h1 {
     margin: 0;
-    font-size: 21px;
+    font-family: var(--font-display);
+    font-size: 24px;
     font-weight: 700;
-    letter-spacing: -0.02em;
+    letter-spacing: 0.02em;
     color: var(--text-strong);
     text-wrap: balance;
   }
@@ -349,7 +418,7 @@ code {
   small {
     font-size: 11.5px;
     color: var(--text-muted);
-    letter-spacing: 0.02em;
+    letter-spacing: 0.04em;
   }
 }
 
@@ -357,7 +426,7 @@ code {
   margin: 0;
   color: var(--text-secondary);
   font-size: 13.5px;
-  line-height: 1.65;
+  line-height: 1.7;
   text-wrap: pretty;
 }
 
@@ -426,7 +495,7 @@ textarea {
   }
 
   &:hover {
-    border-color: color-mix(in oklab, var(--border-strong) 60%, var(--primary));
+    border-color: color-mix(in oklab, var(--border-strong) 55%, var(--primary));
   }
 
   &:focus {
@@ -465,35 +534,34 @@ input[type='number'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* ========== 布局 ========== */
+/* ========== 布局：仪表轨 + 内容工作台 ========== */
 
 .admin {
   display: grid;
   grid-template-columns: var(--nav-width) minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px;
   min-height: 100vh;
   min-height: 100dvh;
 }
 
 .nav {
   position: sticky;
-  top: 0;
+  top: 10px;
   align-self: start;
-  height: 100vh;
-  height: 100dvh;
+  height: calc(100vh - 20px);
+  height: calc(100dvh - 20px);
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px 12px 14px;
-  border-right: 1px solid var(--border);
+  padding: 16px 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
   background:
-    radial-gradient(120% 55% at 0% 0%, color-mix(in oklab, var(--primary) 10%, transparent), transparent 62%),
-    linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--surface-sidebar) 94%, transparent),
-      color-mix(in oklab, var(--surface-sidebar) 86%, transparent)
-    );
-  backdrop-filter: blur(18px) saturate(1.15);
-  box-shadow: inset -1px 0 0 light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.03));
+    radial-gradient(120% 50% at 0% 0%, color-mix(in oklab, var(--primary) 12%, transparent), transparent 62%),
+    linear-gradient(180deg, var(--surface-sidebar), color-mix(in oklab, var(--surface-sidebar) 88%, transparent));
+  backdrop-filter: blur(22px) saturate(1.2);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
   overflow-y: auto;
   scrollbar-width: thin;
   z-index: 20;
@@ -514,16 +582,17 @@ input[type='number'] {
   line-height: 1.25;
 
   strong {
-    font-size: 15px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
+    font-family: var(--font-display);
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
     color: var(--text-strong);
   }
 
   small {
     color: var(--text-muted);
     font-size: 11px;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.04em;
   }
 }
 
@@ -553,25 +622,26 @@ input[type='number'] {
   &::before {
     content: '';
     position: absolute;
-    left: 2px;
+    left: 3px;
     top: 22%;
     bottom: 22%;
     width: 3px;
     border-radius: 3px;
-    background: var(--primary);
+    background: linear-gradient(180deg, var(--primary), var(--primary-hover));
+    box-shadow: 0 0 10px color-mix(in oklab, var(--primary) 55%, transparent);
     scale: 1 0;
     opacity: 0;
-    transition: scale 0.22s var(--ease-spring), opacity 0.18s ease;
+    transition: scale 0.24s var(--ease-spring), opacity 0.18s ease;
   }
 
   &:hover {
     background: var(--surface-hover);
     color: var(--text-strong);
-    translate: 1px 0;
+    translate: 2px 0;
 
     .nav-icon {
       color: var(--primary);
-      scale: 1.06;
+      scale: 1.08;
     }
   }
 
@@ -579,7 +649,8 @@ input[type='number'] {
     background: var(--surface-active);
     color: var(--primary);
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px var(--primary-border);
+    box-shadow: inset 0 0 0 1px var(--primary-border),
+      0 8px 18px -16px color-mix(in oklab, var(--primary) 70%, transparent);
 
     &::before {
       scale: 1 1;
@@ -623,9 +694,15 @@ input[type='number'] {
 }
 
 .content {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface-page);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
+  overflow: clip;
 }
 
 .content-head {
@@ -637,23 +714,26 @@ input[type='number'] {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 28px;
-  border-bottom: 1px solid color-mix(in oklab, var(--border-subtle) 80%, transparent);
-  background: color-mix(in oklab, var(--surface-page) 72%, transparent);
+  background: color-mix(in oklab, var(--surface-page) 68%, transparent);
   backdrop-filter: blur(18px) saturate(1.25);
-  transition: border-color 0.24s ease, box-shadow 0.24s ease, background-color 0.24s ease;
+  border-bottom: 1px solid color-mix(in oklab, var(--border-subtle) 85%, transparent);
+  transition: border-color 0.24s ease, box-shadow 0.24s ease, background-color 0.24s ease,
+    padding 0.24s var(--ease-out);
 }
 
 body.is-scrolled .content-head {
-  background: color-mix(in oklab, var(--surface-page) 88%, transparent);
+  background: color-mix(in oklab, var(--surface-glass) 92%, transparent);
   border-bottom-color: var(--border);
-  box-shadow: 0 12px 26px -22px light-dark(rgba(15, 23, 42, 0.6), rgba(0, 0, 0, 0.95));
+  box-shadow: 0 12px 28px -22px light-dark(rgba(8, 34, 36, 0.7), rgba(0, 0, 0, 0.95));
+  padding-block: 11px;
 }
 
 .content-head h2 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text-strong);
   text-wrap: balance;
 }
@@ -683,6 +763,7 @@ body.is-scrolled .content-head {
     height: 6px;
     border-radius: 50%;
     background: currentColor;
+    box-shadow: 0 0 8px currentColor;
   }
 
   &.is-error {
@@ -693,12 +774,14 @@ body.is-scrolled .content-head {
 }
 
 .panel-body {
+  position: relative;
   width: 100%;
   max-width: 1180px;
   padding: 24px 28px 48px;
   display: flex;
   flex-direction: column;
   gap: 18px;
+  flex: 1;
 }
 
 /* ========== 卡片与表单 ========== */
@@ -709,18 +792,18 @@ body.is-scrolled .content-head {
   border-radius: var(--radius-lg);
   background: linear-gradient(
     180deg,
-    color-mix(in oklab, var(--surface-elevated) 96%, transparent),
-    color-mix(in oklab, var(--surface-card) 92%, transparent)
+    color-mix(in oklab, var(--surface-elevated) 88%, transparent),
+    color-mix(in oklab, var(--surface-card) 80%, transparent)
   );
   backdrop-filter: blur(10px);
   padding: 18px 20px;
-  box-shadow: var(--shadow-sm), inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.04));
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--border-glow);
   overflow-x: auto;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, translate 0.24s var(--ease-out);
 
   &:hover {
     border-color: var(--border-strong);
-    box-shadow: var(--shadow-md), inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.04));
+    box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
   }
 }
 
@@ -740,7 +823,7 @@ body.is-scrolled .content-head {
     width: 3px;
     height: 14px;
     border-radius: 3px;
-    background: linear-gradient(180deg, var(--primary-solid), color-mix(in oklab, var(--primary-solid) 45%, transparent));
+    background: linear-gradient(180deg, var(--primary-solid), color-mix(in oklab, var(--primary-solid) 40%, transparent));
   }
 }
 
@@ -963,7 +1046,7 @@ body.is-scrolled .content-head {
   white-space: pre-wrap;
   word-break: break-word;
   scrollbar-width: thin;
-  box-shadow: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.03));
+  box-shadow: inset 0 1px 0 var(--border-glow);
 }
 
 .stat-grid {
@@ -981,7 +1064,7 @@ body.is-scrolled .content-head {
 
   &:hover {
     border-color: var(--primary-border);
-    translate: 0 -1px;
+    translate: 0 -2px;
     box-shadow: var(--shadow-xs);
   }
 
@@ -1047,18 +1130,41 @@ body.is-scrolled .content-head {
 
 /* ========== 动效（仅在用户不排斥动画时启用） ========== */
 
+@keyframes aperture-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes sheen-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .login:not([hidden]) .login-card {
-    animation: card-in 0.42s var(--ease-out) both;
+    animation: card-in 0.44s var(--ease-out) both;
   }
 
-  .admin:not([hidden]) .nav,
-  .admin:not([hidden]) .content-head {
+  .login:not([hidden]) .brand-symbol {
+    animation: card-in 0.44s var(--ease-out) both, brand-pop 0.6s var(--ease-spring) 0.08s both;
+  }
+
+  .admin:not([hidden]) .nav {
+    animation: rail-in 0.4s var(--ease-out) both;
+  }
+
+  .admin:not([hidden]) .content {
     animation: fade-in 0.3s ease both;
   }
 
+  .admin:not([hidden]) .content-head {
+    animation: head-in 0.4s var(--ease-out) both;
+  }
+
   .panel-body > * {
-    animation: card-in 0.34s var(--ease-out) both;
+    animation: card-in 0.36s var(--ease-out) both;
   }
 
   .panel-body > :nth-child(2) {
@@ -1069,32 +1175,36 @@ body.is-scrolled .content-head {
     animation-delay: 0.1s;
   }
 
+  .panel-body > :nth-child(4) {
+    animation-delay: 0.14s;
+  }
+
+  .panel-body.is-enter > * {
+    animation: card-in 0.36s var(--ease-out) both;
+  }
+
   .toast.is-pop {
-    animation: toast-in 0.26s var(--ease-out) both;
+    animation: toast-in 0.28s var(--ease-out) both;
   }
 
   .login-error:not([hidden]) {
     animation: alert-in 0.24s var(--ease-out) both;
-  }
-
-  .brand-symbol {
-    animation: brand-shift 9s ease-in-out infinite;
   }
 }
 
 @keyframes card-in {
   from {
     opacity: 0;
-    translate: 0 10px;
-    scale: 0.99;
+    translate: 0 12px;
+    scale: 0.992;
   }
 }
 
 @keyframes toast-in {
   from {
     opacity: 0;
-    translate: 0 -8px;
-    scale: 0.96;
+    translate: 0 -10px;
+    scale: 0.94;
   }
 }
 
@@ -1111,13 +1221,23 @@ body.is-scrolled .content-head {
   }
 }
 
-@keyframes brand-shift {
-  0%,
-  100% {
-    background-position: 0% 50%;
+@keyframes head-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
   }
-  50% {
-    background-position: 100% 50%;
+}
+
+@keyframes rail-in {
+  from {
+    opacity: 0;
+    translate: -14px 0;
+  }
+}
+
+@keyframes brand-pop {
+  from {
+    scale: 0.86;
   }
 }
 
@@ -1132,6 +1252,11 @@ body.is-scrolled .content-head {
     animation-duration: 3s;
   }
 
+  .brand-symbol::after,
+  .login::before {
+    animation: none;
+  }
+
   .btn,
   .nav-item,
   .card,
@@ -1140,6 +1265,7 @@ body.is-scrolled .content-head {
   .message-item,
   .toast,
   .login-back,
+  .content-head,
   input,
   select,
   textarea {
@@ -1148,7 +1274,8 @@ body.is-scrolled .content-head {
 
   .nav-item:hover,
   .check-item:hover,
-  .stat:hover {
+  .stat:hover,
+  .btn-primary:not(:disabled):hover {
     translate: none;
   }
 
@@ -1163,11 +1290,13 @@ body.is-scrolled .content-head {
   .admin {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
   }
 
   .nav {
     position: sticky;
-    top: 0;
+    top: 8px;
     height: auto;
     min-width: 0;
     max-width: 100%;
@@ -1176,8 +1305,7 @@ body.is-scrolled .content-head {
     align-items: center;
     gap: 8px 10px;
     padding: 10px 12px;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
+    border-radius: 16px;
     overflow: visible;
   }
 
@@ -1214,6 +1342,10 @@ body.is-scrolled .content-head {
     &::before {
       display: none;
     }
+
+    &:hover {
+      translate: none;
+    }
   }
 
   .nav-footer {
@@ -1224,9 +1356,18 @@ body.is-scrolled .content-head {
     gap: 2px;
   }
 
+  .content {
+    border-radius: 16px;
+  }
+
   .content-head {
-    position: static;
+    position: sticky;
+    top: 8px;
     padding: 12px 16px;
+  }
+
+  .content-head h2 {
+    font-size: 18px;
   }
 
   .panel-body {
@@ -1244,7 +1385,7 @@ body.is-scrolled .content-head {
   }
 
   .login-card {
-    padding: 26px 20px 22px;
+    padding: 28px 20px 22px;
   }
 }
 
@@ -1252,11 +1393,12 @@ body.is-scrolled .content-head {
 
 @media (prefers-contrast: more) {
   :root {
-    --border: light-dark(#94a3b8, #64748b);
-    --border-strong: light-dark(#64748b, #94a3b8);
-    --border-subtle: light-dark(#cbd5e1, #475569);
-    --text-secondary: light-dark(#334155, #cbd5e1);
-    --text-muted: light-dark(#475569, #a8b5cc);
+    --border: light-dark(#5f7378, #6f8890);
+    --border-strong: light-dark(#3d5157, #94acb4);
+    --border-subtle: light-dark(#a9bbbe, #3d525a);
+    --text: light-dark(#06121a, #f2f9fa);
+    --text-secondary: light-dark(#243640, #cfe0e5);
+    --text-muted: light-dark(#34464f, #aec2c9);
   }
 }
 
@@ -1264,6 +1406,8 @@ body.is-scrolled .content-head {
   .btn,
   .card,
   .login-card,
+  .nav,
+  .content,
   input,
   select,
   textarea,
@@ -1280,5 +1424,11 @@ body.is-scrolled .content-head {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
+  }
+
+  .login::before,
+  .login::after,
+  .brand-symbol::after {
+    display: none;
   }
 }

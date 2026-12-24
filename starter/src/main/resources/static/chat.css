@@ -1,94 +1,98 @@
 /* ============================================================================
- * Agent 聊天页面样式
- * 设计要点：
- *   - 自动跟随系统浅色 / 深色（color-scheme + light-dark()），不提供手动切换
- *   - 原生 HTML / CSS / JS，零外部依赖，离线可用
- *   - 遵循 Chrome Modern Web Guidance：对比度、深色模式、排版、容器查询、
- *     :has()、CSS 嵌套、@starting-style、prefers-reduced-motion、原生 dialog
+ * Agent 聊天页面样式 — 「观测台」设计系统
+ *   - 冷雾纸底 + 玉青信号 + 黄铜注意力 + 宋体标题
+ *   - 分层：内收侧栏「仪表轨」/ 圆角工作台 / 浮动玻璃头部 / 悬浮信号坞
+ *   - 滚动：scroll-timeline 驱动的头部收缩、背景视差与进度线
+ *   - 自动跟随系统浅色 / 深色（color-scheme + light-dark()），零外部依赖
  * ========================================================================== */
 
 :root {
   color-scheme: light dark;
-  accent-color: light-dark(#2563eb, #8ab4ff);
+  accent-color: light-dark(#0c7a6b, #5ad6bc);
 
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
+  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-display: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'STSong', 'SimSun', serif;
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
-  /* 品牌与强调色 */
-  --primary: light-dark(#2563eb, #8ab4ff);
-  --primary-hover: light-dark(#1d4ed8, #a6c6ff);
-  --primary-soft: light-dark(#eef4ff, #16233f);
-  --primary-border: light-dark(#c7d9ff, #2c4470);
-  --primary-solid: light-dark(#2563eb, #8ab4ff);
-  --primary-solid-hover: light-dark(#1d4ed8, #a6c6ff);
-  --on-primary: light-dark(#ffffff, #0a1222);
+  /* 信号色：玉青（主）/ 黄铜（注意）/ 朱陶（警示） */
+  --primary: light-dark(#0b7264, #5ad6bc);
+  --primary-hover: light-dark(#095e53, #7ae3cc);
+  --primary-soft: light-dark(#e2f3ef, #10322d);
+  --primary-border: light-dark(#b4ddd4, #21514a);
+  --primary-solid: light-dark(#0c7a6b, #47c9ae);
+  --primary-solid-hover: light-dark(#0a655a, #63d9c0);
+  --on-primary: light-dark(#ffffff, #04201c);
 
-  /* 背景氛围（极光光晕 + 细网格 + 噪点纹理） */
-  --bg-base: light-dark(#eef2fb, #060a12);
-  --bg-aurora-1: light-dark(rgba(59, 130, 246, 0.2), rgba(59, 130, 246, 0.28));
-  --bg-aurora-2: light-dark(rgba(139, 92, 246, 0.14), rgba(139, 92, 246, 0.22));
-  --bg-aurora-3: light-dark(rgba(20, 184, 166, 0.13), rgba(20, 184, 166, 0.17));
-  --bg-grid: light-dark(rgba(15, 23, 42, 0.045), rgba(148, 163, 184, 0.075));
+  --brass: light-dark(#985a12, #e9b25e);
+  --brass-soft: light-dark(#f9eedc, #33260f);
+  --brass-border: light-dark(#e6c68f, #5c431d);
+  --brass-solid: light-dark(#b06a17, #f0b558);
+
+  --danger: light-dark(#b93a2c, #f2907f);
+  --danger-solid: light-dark(#be3a2b, #e36a58);
+  --on-danger: light-dark(#ffffff, #200705);
+  --warning: light-dark(#985a12, #e9b25e);
+  --success: light-dark(#0b7264, #5ad6bc);
+
+  /* 背景氛围：冷雾 + 玉青光晕 + 黄铜微光 + 细网格 + 噪点 */
+  --bg-base: light-dark(#e9eef0, #060b0e);
+  --bg-glow-1: light-dark(rgba(12, 122, 107, 0.2), rgba(74, 205, 180, 0.18));
+  --bg-glow-2: light-dark(rgba(176, 106, 23, 0.13), rgba(240, 181, 88, 0.11));
+  --bg-glow-3: light-dark(rgba(30, 78, 96, 0.14), rgba(38, 120, 130, 0.2));
+  --bg-grid: light-dark(rgba(12, 46, 46, 0.055), rgba(150, 200, 196, 0.065));
   --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
 
   /* 表面与层次 */
-  --surface-page: light-dark(#f5f7fd, #080c16);
-  --surface-sidebar: light-dark(#eef2fa, #0a0f1a);
-  --surface-glass: light-dark(rgba(255, 255, 255, 0.72), rgba(15, 22, 38, 0.64));
-  --surface-card: light-dark(#ffffff, #111827);
-  --surface-elevated: light-dark(#ffffff, #151d2f);
-  --surface-subtle: light-dark(#f3f6fc, #141b2c);
-  --surface-hover: light-dark(#eaf0fa, #1b2438);
-  --surface-active: light-dark(#e3edff, #1a2a4a);
-  --surface-code: light-dark(#f4f7fc, #0c1220);
-  --surface-inline-code: light-dark(#edf1f9, #1b2438);
-  --surface-input: light-dark(#ffffff, #0f1523);
+  --surface-page: light-dark(#f2f5f6, #0a1014);
+  --surface-sidebar: light-dark(rgba(248, 251, 251, 0.72), rgba(13, 22, 27, 0.74));
+  --surface-glass: light-dark(rgba(255, 255, 255, 0.72), rgba(17, 28, 34, 0.66));
+  --surface-card: light-dark(#ffffff, #111b21);
+  --surface-elevated: light-dark(#ffffff, #152129);
+  --surface-subtle: light-dark(#eef3f4, #0f1a20);
+  --surface-hover: light-dark(#e6eef0, #16262e);
+  --surface-active: light-dark(#d9efea, #11352f);
+  --surface-code: light-dark(#eff4f5, #08121a);
+  --surface-inline-code: light-dark(#e9eff1, #17262e);
+  --surface-input: light-dark(#ffffff, #0d171d);
 
   /* 描边 */
-  --border: light-dark(#e3e8f2, #222c42);
-  --border-strong: light-dark(#cbd5e6, #33415e);
-  --border-subtle: light-dark(#edf1f7, #1a2235);
+  --border: light-dark(#d7e1e3, #1e2f38);
+  --border-strong: light-dark(#b8c8cc, #2e4450);
+  --border-subtle: light-dark(#e5ecee, #16242c);
+  --border-glow: light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.06));
 
   /* 文本 */
-  --text: light-dark(#1c2434, #e4e9f5);
-  --text-strong: light-dark(#0d1424, #f7f9ff);
-  --text-secondary: light-dark(#4d5b73, #a3b0c8);
-  --text-muted: light-dark(#5f6e87, #7f8da8);
-  --text-placeholder: light-dark(#64748b, #7c8aa3);
-
-  /* 语义色 */
-  --success: light-dark(#15803d, #4ade80);
-  --danger: light-dark(#dc2626, #f87171);
-  --danger-solid: light-dark(#dc2626, #f87171);
-  --on-danger: light-dark(#ffffff, #1a0808);
-  --warning: light-dark(#b45309, #fbbf24);
+  --text: light-dark(#17252c, #e3ecef);
+  --text-strong: light-dark(#081216, #f5fbfa);
+  --text-secondary: light-dark(#465762, #a7b9c1);
+  --text-muted: light-dark(#5a6b76, #8b9ea8);
+  --text-placeholder: light-dark(#6b7c87, #7f929c);
 
   /* 用户气泡 */
-  --bubble-from: light-dark(#2563eb, #2f52d8);
-  --bubble-to: light-dark(#1d4ed8, #2440b0);
-  --bubble-text: light-dark(#ffffff, #f5f8ff);
+  --bubble-from: light-dark(#0d7063, #166b5f);
+  --bubble-to: light-dark(#084d55, #0e4f52);
+  --bubble-text: light-dark(#f6fffd, #f2fffc);
 
-  /* 阴影与焦点 */
-  --shadow-xs: 0 1px 2px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.35));
-  --shadow-sm: 0 1px 2px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.35)),
-    0 2px 6px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.28));
-  --shadow-md: 0 10px 30px -14px light-dark(rgba(15, 23, 42, 0.22), rgba(0, 0, 0, 0.65)),
-    0 2px 8px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.3));
-  --shadow-lg: 0 28px 70px -24px light-dark(rgba(15, 23, 42, 0.32), rgba(0, 0, 0, 0.8)),
-    0 4px 14px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.4));
-  --shadow-focus: 0 0 0 3px light-dark(rgba(37, 99, 235, 0.16), rgba(138, 180, 255, 0.26));
-  --shadow-glow: 0 18px 50px -24px light-dark(rgba(37, 99, 235, 0.38), rgba(59, 130, 246, 0.55));
-  --focus-ring: light-dark(rgba(37, 99, 235, 0.55), rgba(138, 180, 255, 0.7));
+  /* 阴影：低饱和、带青色调的层次 */
+  --shadow-xs: 0 1px 2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.4));
+  --shadow-sm: 0 1px 2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.4)),
+    0 2px 8px -2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.3));
+  --shadow-md: 0 18px 40px -24px light-dark(rgba(8, 34, 36, 0.34), rgba(0, 0, 0, 0.8)),
+    0 2px 8px -4px light-dark(rgba(8, 34, 36, 0.1), rgba(0, 0, 0, 0.4));
+  --shadow-lg: 0 40px 90px -34px light-dark(rgba(8, 34, 36, 0.45), rgba(0, 0, 0, 0.92)),
+    0 6px 18px -8px light-dark(rgba(8, 34, 36, 0.12), rgba(0, 0, 0, 0.5));
+  --shadow-focus: 0 0 0 3px light-dark(rgba(12, 122, 107, 0.18), rgba(90, 214, 188, 0.26));
+  --focus-ring: light-dark(rgba(12, 122, 107, 0.5), rgba(90, 214, 188, 0.7));
 
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 16px;
   --radius-xl: 22px;
 
-  --sidebar-width: 300px;
+  --sidebar-width: 292px;
   --content-width: 860px;
-  --header-height: 60px;
+  --header-height: 58px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --dur-fast: 0.16s;
@@ -118,14 +122,37 @@ body {
   font-size: 14px;
   line-height: 1.6;
   color: var(--text);
-  background: var(--bg-base);
+  background:
+    radial-gradient(42% 38% at 8% -4%, var(--bg-glow-1), transparent 70%),
+    radial-gradient(38% 34% at 92% 4%, var(--bg-glow-2), transparent 72%),
+    radial-gradient(46% 40% at 50% 104%, var(--bg-glow-3), transparent 72%),
+    var(--bg-base);
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
+/* 全局细网格 + 噪点：桌面底纹，面板之下 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--bg-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px),
+    var(--noise);
+  background-size: 42px 42px, 42px 42px, 140px 140px;
+  background-position: center top, center top, 0 0;
+  -webkit-mask-image: radial-gradient(140% 100% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.55) 48%, transparent 84%);
+  mask-image: radial-gradient(140% 100% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.55) 48%, transparent 84%);
+  opacity: 0.9;
+}
+
 ::selection {
-  background: color-mix(in oklab, var(--primary) 26%, transparent);
+  background: color-mix(in oklab, var(--primary) 28%, transparent);
 }
 
 button,
@@ -170,32 +197,30 @@ button {
   }
 }
 
-/* ========== 布局 ========== */
+/* ========== 布局：仪表轨 + 工作台 ========== */
 
 .workspace {
   display: flex;
+  gap: 10px;
   height: 100%;
   height: 100dvh;
+  padding: 10px;
   overflow: hidden;
-  background: var(--bg-base);
 }
 
 .sidebar {
+  position: relative;
   width: var(--sidebar-width);
   flex: 0 0 var(--sidebar-width);
   display: flex;
   flex-direction: column;
-  position: relative;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
   background:
-    radial-gradient(120% 55% at 0% 0%, color-mix(in oklab, var(--primary) 10%, transparent), transparent 62%),
-    linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--surface-sidebar) 94%, transparent),
-      color-mix(in oklab, var(--surface-sidebar) 86%, transparent)
-    );
-  backdrop-filter: blur(18px) saturate(1.15);
-  border-right: 1px solid var(--border);
-  box-shadow: inset -1px 0 0 light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.03));
+    radial-gradient(120% 50% at 0% 0%, color-mix(in oklab, var(--primary) 12%, transparent), transparent 62%),
+    linear-gradient(180deg, var(--surface-sidebar), color-mix(in oklab, var(--surface-sidebar) 88%, transparent));
+  backdrop-filter: blur(22px) saturate(1.2);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
   z-index: 20;
 }
 
@@ -203,7 +228,7 @@ button {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 16px 12px 12px;
+  padding: 14px 12px 12px;
   gap: 12px;
   min-height: 0;
 }
@@ -215,30 +240,35 @@ button {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
   background: var(--surface-page);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
+  overflow: hidden;
   container-type: inline-size;
   container-name: main;
+  timeline-scope: --thread-scroll;
 
-  /* 极光光晕：缓慢漂移，营造有层次的背景氛围 */
+  /* 光场层：缓慢漂移，并随滚动减速位移（视差） */
   &::before {
     content: '';
     position: absolute;
-    inset: -12% -8%;
+    inset: -14% -8%;
     z-index: -2;
     pointer-events: none;
     background:
-      radial-gradient(38% 36% at 16% 6%, var(--bg-aurora-1), transparent 70%),
-      radial-gradient(34% 32% at 84% 10%, var(--bg-aurora-2), transparent 72%),
-      radial-gradient(44% 38% at 52% 102%, var(--bg-aurora-3), transparent 72%);
-    filter: blur(8px);
-    animation: aurora-drift 28s ease-in-out infinite alternate;
+      radial-gradient(36% 34% at 14% 4%, var(--bg-glow-1), transparent 70%),
+      radial-gradient(30% 30% at 86% 8%, var(--bg-glow-2), transparent 72%),
+      radial-gradient(42% 36% at 54% 104%, var(--bg-glow-3), transparent 72%);
+    filter: blur(10px);
+    animation: aurora-drift 30s ease-in-out infinite alternate;
   }
 
-  /* 细网格 + 噪点纹理：顶部清晰、向下渐隐 */
+  /* 网格纹理层：顶部清晰、向下渐隐 */
   &::after {
     content: '';
     position: absolute;
-    inset: 0;
+    inset: -6% 0 0;
     z-index: -1;
     pointer-events: none;
     background-image:
@@ -247,8 +277,8 @@ button {
       var(--noise);
     background-size: 46px 46px, 46px 46px, 140px 140px;
     background-position: center top, center top, 0 0;
-    -webkit-mask-image: radial-gradient(130% 95% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 78%);
-    mask-image: radial-gradient(130% 95% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 78%);
+    -webkit-mask-image: radial-gradient(130% 92% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 78%);
+    mask-image: radial-gradient(130% 92% at 50% 0%, #000 0%, rgba(0, 0, 0, 0.5) 46%, transparent 78%);
     opacity: 0.85;
   }
 }
@@ -259,10 +289,11 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 2px 6px 4px;
+  padding: 2px 6px 6px;
 }
 
 .brand-symbol {
+  position: relative;
   width: 36px;
   height: 36px;
   border-radius: 12px;
@@ -270,11 +301,21 @@ button {
   align-items: center;
   justify-content: center;
   color: var(--on-primary);
-  background: linear-gradient(135deg, var(--primary-solid), var(--primary-solid-hover), var(--primary-solid));
-  background-size: 200% 200%;
-  box-shadow: 0 6px 16px -6px color-mix(in oklab, var(--primary-solid) 65%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  animation: brand-shift 9s ease-in-out infinite;
+  background:
+    radial-gradient(120% 120% at 20% 0%, rgba(255, 255, 255, 0.32), transparent 46%),
+    linear-gradient(140deg, var(--primary-solid), var(--primary-solid-hover));
+  box-shadow: 0 8px 18px -8px color-mix(in oklab, var(--primary-solid) 70%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  overflow: hidden;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -40%;
+    background: conic-gradient(from 0deg, transparent 0 60%, rgba(255, 255, 255, 0.35) 78%, transparent 88%);
+    animation: sheen-spin 9s linear infinite;
+    pointer-events: none;
+  }
 }
 
 .brand-text {
@@ -293,7 +334,7 @@ button {
   small {
     font-size: 11px;
     color: var(--text-muted);
-    letter-spacing: 0.02em;
+    letter-spacing: 0.04em;
   }
 }
 
@@ -320,7 +361,7 @@ button {
   }
 
   &:disabled {
-    opacity: 0.5;
+    opacity: 0.45;
     cursor: not-allowed;
   }
 
@@ -335,17 +376,21 @@ button {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--primary-solid), var(--primary-solid-hover));
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 140% at 10% 0%, rgba(255, 255, 255, 0.22), transparent 45%),
+    linear-gradient(135deg, var(--primary-solid), var(--primary-solid-hover));
   color: var(--on-primary);
   font-weight: 600;
-  box-shadow: 0 6px 16px -8px color-mix(in oklab, var(--primary-solid) 70%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  box-shadow: 0 8px 18px -10px color-mix(in oklab, var(--primary-solid) 72%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
 
   &:not(:disabled):hover {
-    filter: brightness(1.04);
+    filter: brightness(1.05);
     translate: 0 -1px;
-    box-shadow: 0 10px 22px -10px color-mix(in oklab, var(--primary-solid) 75%, transparent),
-      inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    box-shadow: 0 12px 24px -12px color-mix(in oklab, var(--primary-solid) 78%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24);
   }
 }
 
@@ -353,6 +398,7 @@ button {
   background: var(--surface-card);
   border-color: var(--border-strong);
   color: var(--text);
+  box-shadow: var(--shadow-xs);
 
   &:not(:disabled):hover {
     border-color: var(--primary);
@@ -367,7 +413,8 @@ button {
   font-weight: 600;
 
   &:not(:disabled):hover {
-    filter: brightness(1.05);
+    filter: brightness(1.06);
+    translate: 0 -1px;
   }
 }
 
@@ -384,14 +431,14 @@ button {
   position: relative;
   overflow: hidden;
   height: 42px;
-  border-radius: 12px;
+  border-radius: 13px;
   font-size: 14px;
 
   &::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(110deg, transparent 32%, rgba(255, 255, 255, 0.3) 50%, transparent 68%);
+    background: linear-gradient(110deg, transparent 32%, rgba(255, 255, 255, 0.32) 50%, transparent 68%);
     translate: -130% 0;
     transition: translate 0.65s var(--ease-out);
     pointer-events: none;
@@ -414,6 +461,11 @@ button {
     translate: 0 -50%;
     color: var(--text-muted);
     pointer-events: none;
+    transition: color 0.18s ease;
+  }
+
+  &:focus-within .search-icon {
+    color: var(--primary);
   }
 
   input {
@@ -473,25 +525,26 @@ button {
   &::before {
     content: '';
     position: absolute;
-    left: 2px;
+    left: 3px;
     top: 22%;
     bottom: 22%;
     width: 3px;
     border-radius: 3px;
-    background: var(--primary);
+    background: linear-gradient(180deg, var(--primary), var(--primary-hover));
+    box-shadow: 0 0 10px color-mix(in oklab, var(--primary) 55%, transparent);
     scale: 1 0;
     opacity: 0;
-    transition: scale 0.22s var(--ease-spring), opacity 0.18s ease;
+    transition: scale 0.24s var(--ease-spring), opacity 0.18s ease;
   }
 
   &:hover {
     background: var(--surface-hover);
-    translate: 1px 0;
+    translate: 2px 0;
   }
 
   &.is-active {
     background: var(--surface-active);
-    box-shadow: inset 0 0 0 1px var(--primary-border);
+    box-shadow: inset 0 0 0 1px var(--primary-border), 0 8px 18px -16px color-mix(in oklab, var(--primary) 70%, transparent);
 
     &::before {
       scale: 1 1;
@@ -510,7 +563,7 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 6px 9px 10px;
+  padding: 9px 6px 9px 11px;
   border: none;
   background: transparent;
   color: var(--text);
@@ -536,7 +589,7 @@ button {
 
 .history-row:hover .session-icon {
   color: var(--primary);
-  scale: 1.06;
+  scale: 1.08;
 }
 
 .history-row.is-active .session-icon {
@@ -553,18 +606,18 @@ button {
 
 .history-row.is-active .session-title {
   color: var(--text-strong);
-  font-weight: 550;
+  font-weight: 600;
 }
 
 .session-badge {
   flex: 0 0 auto;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 550;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  border: 1px solid var(--primary-border);
+  background: var(--brass-soft);
+  color: var(--brass);
+  border: 1px solid var(--brass-border);
 
   &.is-failed {
     background: color-mix(in oklab, var(--danger) 12%, transparent);
@@ -614,16 +667,17 @@ button {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--primary);
+  background: var(--brass-solid);
   display: inline-block;
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brass-solid) 22%, transparent),
+    0 0 12px color-mix(in oklab, var(--brass-solid) 60%, transparent);
   animation: pulse 1.4s ease-in-out infinite;
 }
 
 @keyframes pulse {
   0%,
   100% {
-    opacity: 0.4;
+    opacity: 0.45;
   }
   50% {
     opacity: 1;
@@ -631,7 +685,7 @@ button {
 }
 
 .sidebar-bottom {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   padding-top: 10px;
 }
 
@@ -641,15 +695,19 @@ button {
   gap: 10px;
   padding: 9px 10px;
   border-radius: 13px;
-  background: linear-gradient(180deg, var(--surface-glass), color-mix(in oklab, var(--surface-card) 88%, transparent));
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-elevated) 86%, transparent),
+    color-mix(in oklab, var(--surface-card) 78%, transparent)
+  );
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-xs), inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.04));
+  box-shadow: var(--shadow-xs), inset 0 1px 0 var(--border-glow);
   transition: border-color 0.2s ease, box-shadow 0.2s ease, translate 0.2s var(--ease-out);
 
   &:hover {
     border-color: var(--border-strong);
     translate: 0 -1px;
-    box-shadow: var(--shadow-sm), inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.04));
+    box-shadow: var(--shadow-sm), inset 0 1px 0 var(--border-glow);
   }
 }
 
@@ -658,7 +716,7 @@ button {
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: linear-gradient(135deg, var(--primary-soft), color-mix(in oklab, var(--primary) 18%, var(--surface-card)));
+  background: linear-gradient(140deg, var(--primary-soft), color-mix(in oklab, var(--primary) 20%, var(--surface-card)));
   color: var(--primary);
   border: 1px solid var(--primary-border);
   display: inline-flex;
@@ -692,7 +750,7 @@ button {
   }
 }
 
-/* ========== 头部 ========== */
+/* ========== 头部：悬浮玻璃条，滚动时收缩成胶囊 ========== */
 
 .header {
   position: relative;
@@ -701,17 +759,107 @@ button {
   align-items: center;
   gap: 10px;
   height: var(--header-height);
-  padding: 0 24px;
-  border-bottom: 1px solid color-mix(in oklab, var(--border-subtle) 80%, transparent);
-  background: color-mix(in oklab, var(--surface-page) 72%, transparent);
-  backdrop-filter: blur(18px) saturate(1.25);
-  transition: border-color 0.24s ease, box-shadow 0.24s ease, background-color 0.24s ease;
+  padding: 0 22px;
+
+  /* 玻璃表面单独一层，滚动时收窄成悬浮胶囊 */
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: color-mix(in oklab, var(--surface-page) 68%, transparent);
+    backdrop-filter: blur(18px) saturate(1.25);
+    border-bottom: 1px solid color-mix(in oklab, var(--border-subtle) 85%, transparent);
+    transition: inset 0.34s var(--ease-out), border-radius 0.34s var(--ease-out),
+      box-shadow 0.3s ease, border-color 0.3s ease, background-color 0.3s ease;
+  }
+
+  /* 滚动进度线：由 scroll-timeline 驱动（不支持的浏览器保持隐藏） */
+  &::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--primary), var(--brass-solid));
+    transform-origin: 0 50%;
+    scale: 0 1;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
 }
 
-.main.is-scrolled .header {
-  background: color-mix(in oklab, var(--surface-page) 88%, transparent);
-  border-bottom-color: var(--border);
-  box-shadow: 0 12px 26px -22px light-dark(rgba(15, 23, 42, 0.6), rgba(0, 0, 0, 0.95));
+.main.is-scrolled {
+  .header {
+    padding: 0 18px;
+
+    &::before {
+      inset: 6px 12px;
+      border: 1px solid var(--border);
+      border-bottom-color: var(--border);
+      border-radius: 17px;
+      background: color-mix(in oklab, var(--surface-glass) 92%, transparent);
+      box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
+    }
+  }
+
+  .header h1 {
+    font-size: 14px;
+    color: var(--text-strong);
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .scroll {
+    scroll-timeline: --thread-scroll block;
+  }
+
+  .header::after {
+    opacity: 1;
+    animation: scroll-progress linear;
+    animation-timeline: --thread-scroll;
+  }
+
+  .main::before {
+    animation: aurora-drift 30s ease-in-out infinite alternate, backdrop-parallax linear;
+    animation-timeline: auto, --thread-scroll;
+    animation-range: normal, 0px 1400px;
+  }
+
+  .main::after {
+    animation: grid-parallax linear;
+    animation-timeline: --thread-scroll;
+    animation-range: 0px 3000px;
+  }
+}
+
+@keyframes scroll-progress {
+  from {
+    scale: 0 1;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+
+@keyframes backdrop-parallax {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 -56px;
+  }
+}
+
+@keyframes grid-parallax {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 -110px;
+  }
 }
 
 .header-title {
@@ -732,6 +880,7 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-wrap: balance;
+  transition: font-size 0.3s var(--ease-out), color 0.3s ease;
 }
 
 .mobile-toggle {
@@ -769,6 +918,14 @@ button {
     border-color: var(--primary-border);
     background: var(--primary-soft);
   }
+
+  svg {
+    transition: rotate 0.3s var(--ease-spring);
+  }
+
+  &:hover svg {
+    rotate: 24deg;
+  }
 }
 
 /* ========== 消息流 ========== */
@@ -779,7 +936,7 @@ button {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 28px 0 12px;
+  padding: 26px 0 12px;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text-muted) 35%, transparent) transparent;
   overscroll-behavior: contain;
@@ -799,12 +956,73 @@ button {
   }
 }
 
+/* 空状态：标志性的「孔径」光环 + 宋体大标题 */
 .welcome {
+  position: relative;
   text-align: center;
   padding: 24px 0 48px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  isolation: isolate;
+
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 58px;
+    left: 50%;
+    width: 300px;
+    height: 300px;
+    translate: -50% -50%;
+    border-radius: 50%;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0 10%,
+      color-mix(in oklab, var(--primary) 70%, transparent) 22%,
+      transparent 34%,
+      color-mix(in oklab, var(--brass-solid) 65%, transparent) 48%,
+      transparent 60%,
+      color-mix(in oklab, var(--primary) 55%, transparent) 76%,
+      transparent 88%
+    );
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px) 99%, transparent);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px) 99%, transparent);
+    opacity: 0.75;
+    animation: aperture-spin 22s linear infinite;
+    pointer-events: none;
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 58px;
+    left: 50%;
+    width: 210px;
+    height: 210px;
+    translate: -50% -50%;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      color-mix(in oklab, var(--primary) 20%, transparent) 0%,
+      color-mix(in oklab, var(--primary) 6%, transparent) 42%,
+      transparent 70%
+    );
+    filter: blur(8px);
+    pointer-events: none;
+  }
+
+  > * {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+@keyframes aperture-spin {
+  to {
+    rotate: 1turn;
+  }
 }
 
 .welcome-symbol {
@@ -816,10 +1034,11 @@ button {
   align-items: center;
   justify-content: center;
   color: var(--on-primary);
-  background: linear-gradient(135deg, var(--primary-solid), var(--primary-solid-hover), var(--primary-solid));
-  background-size: 200% 200%;
-  box-shadow: 0 18px 40px -18px color-mix(in oklab, var(--primary-solid) 75%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  background:
+    radial-gradient(120% 120% at 20% 0%, rgba(255, 255, 255, 0.34), transparent 46%),
+    linear-gradient(140deg, var(--primary-solid), var(--primary-solid-hover));
+  box-shadow: 0 20px 44px -18px color-mix(in oklab, var(--primary-solid) 78%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .welcome-eyebrow {
@@ -830,11 +1049,11 @@ button {
   padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid var(--primary-border);
-  background: var(--primary-soft);
+  background: color-mix(in oklab, var(--primary-soft) 80%, transparent);
   color: var(--primary);
   font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
 
   &::before {
     content: '';
@@ -842,25 +1061,27 @@ button {
     height: 6px;
     border-radius: 50%;
     background: currentColor;
+    box-shadow: 0 0 8px currentColor;
   }
 }
 
 .welcome h2 {
   margin: 0 0 8px;
-  font-size: clamp(22px, 1.2vw + 16px, 28px);
+  font-family: var(--font-display);
+  font-size: clamp(24px, 1.4vw + 16px, 32px);
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
   color: var(--text-strong);
   text-wrap: balance;
 }
 
 .welcome p {
   margin: 0 auto;
-  max-width: 46ch;
+  max-width: 44ch;
   color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 13.5px;
+  line-height: 1.75;
   text-wrap: pretty;
 }
 
@@ -876,7 +1097,8 @@ button {
   padding: 7px 13px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: var(--surface-card);
+  background: color-mix(in oklab, var(--surface-card) 82%, transparent);
+  backdrop-filter: blur(6px);
   color: var(--text-secondary);
   font-size: 12.5px;
   box-shadow: var(--shadow-xs);
@@ -887,7 +1109,7 @@ button {
     color: var(--primary);
     border-color: var(--primary-border);
     background: var(--primary-soft);
-    translate: 0 -1px;
+    translate: 0 -2px;
     box-shadow: var(--shadow-sm);
   }
 
@@ -909,18 +1131,18 @@ button {
 .user-bubble {
   max-width: min(78%, 640px);
   padding: 11px 16px;
-  border-radius: 18px 18px 6px 18px;
+  border-radius: 20px 20px 6px 20px;
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.16), transparent 42%),
-    linear-gradient(135deg, var(--bubble-from), var(--bubble-to));
+    linear-gradient(135deg, rgba(255, 255, 255, 0.16), transparent 44%),
+    linear-gradient(140deg, var(--bubble-from), var(--bubble-to));
   color: var(--bubble-text);
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 14.5px;
   line-height: 1.65;
-  box-shadow: 0 12px 26px -14px color-mix(in oklab, var(--bubble-from) 78%, transparent),
-    0 2px 6px -2px light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.4)),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: 0 14px 28px -16px color-mix(in oklab, var(--bubble-from) 85%, transparent),
+    0 2px 6px -2px light-dark(rgba(8, 34, 36, 0.2), rgba(0, 0, 0, 0.45)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
 
   .msg-attachment-file {
     background: rgba(255, 255, 255, 0.16);
@@ -947,7 +1169,7 @@ button {
     width: 28px;
     height: 28px;
     border-radius: 9px;
-    background: linear-gradient(135deg, var(--primary-soft), color-mix(in oklab, var(--primary) 16%, var(--surface-card)));
+    background: linear-gradient(140deg, var(--primary-soft), color-mix(in oklab, var(--primary) 18%, var(--surface-card)));
     border: 1px solid var(--primary-border);
     color: var(--primary);
     display: inline-flex;
@@ -974,26 +1196,43 @@ button {
   position: absolute;
   inset: -3px;
   border-radius: 11px;
-  border: 1.5px solid var(--primary);
-  opacity: 0.5;
+  border: 1.5px solid var(--brass-solid);
+  opacity: 0.6;
   animation: avatar-ring 1.6s ease-out infinite;
 }
 
 @keyframes avatar-ring {
   0% {
-    opacity: 0.55;
+    opacity: 0.6;
     scale: 0.92;
   }
   70%,
   100% {
     opacity: 0;
-    scale: 1.12;
+    scale: 1.14;
   }
 }
 
+/* 助手回答：叠在背景上的半透明纸面，带内高光与柔和抬升 */
 .answer {
+  position: relative;
   min-width: 0;
-  padding-left: 36px;
+  padding: 2px 16px 14px 16px;
+  margin-left: 36px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-elevated) 74%, transparent),
+    color-mix(in oklab, var(--surface-card) 56%, transparent)
+  );
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--border-glow);
+  transition: border-color 0.24s ease, box-shadow 0.24s ease;
+}
+
+.answer-heading {
+  margin: 12px 0 4px 36px;
 }
 
 .answer-actions {
@@ -1023,8 +1262,8 @@ button {
   gap: 8px;
   padding: 10px 14px;
   border-radius: 12px;
-  border: 1px solid color-mix(in oklab, var(--warning) 38%, transparent);
-  background: color-mix(in oklab, var(--warning) 10%, var(--surface-card));
+  border: 1px solid color-mix(in oklab, var(--brass-solid) 42%, transparent);
+  background: color-mix(in oklab, var(--brass-soft) 70%, var(--surface-card));
   color: var(--text-strong);
   font-size: 13px;
   line-height: 1.6;
@@ -1041,14 +1280,14 @@ button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--warning);
+    background: var(--brass-solid);
     color: var(--surface-page);
     font-size: 11px;
     font-weight: 800;
   }
 }
 
-/* ========== 工具人工确认卡片（HITL） ========== */
+/* ========== 工具人工确认卡片（HITL）：黄铜注意力信号 ========== */
 
 .message-confirm {
   display: flex;
@@ -1056,20 +1295,38 @@ button {
 }
 
 .confirm-card {
+  position: relative;
   max-width: min(680px, 100%);
-  padding: 14px 16px;
+  padding: 14px 16px 14px 18px;
   border-radius: 16px;
-  border: 1px solid var(--primary-border);
-  background: linear-gradient(180deg, var(--primary-soft), var(--surface-card));
+  border: 1px solid var(--brass-border);
+  background:
+    linear-gradient(135deg, color-mix(in oklab, var(--brass-solid) 12%, transparent), transparent 55%),
+    linear-gradient(180deg, var(--surface-elevated), var(--surface-card));
   color: var(--text-strong);
   font-size: 13px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
+  overflow: hidden;
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: linear-gradient(180deg, var(--brass-solid), transparent);
+  }
 
   &.is-resolved {
     border-color: var(--border);
     background: var(--surface-subtle);
     color: var(--text-secondary);
     box-shadow: none;
+
+    &::before {
+      background: var(--border-strong);
+    }
   }
 }
 
@@ -1090,8 +1347,8 @@ button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--primary);
-    color: var(--on-primary);
+    background: var(--brass-solid);
+    color: var(--surface-page);
     font-size: 11px;
     font-weight: 800;
   }
@@ -1119,7 +1376,7 @@ button {
   padding: 9px 11px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--surface-card);
+  background: color-mix(in oklab, var(--surface-card) 84%, transparent);
 }
 
 .confirm-tool {
@@ -1153,20 +1410,20 @@ button {
 /* ========== 思考与工具调用折叠面板 ========== */
 
 .panel {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  background: var(--surface-subtle);
+  background: color-mix(in oklab, var(--surface-subtle) 74%, transparent);
   margin-bottom: 10px;
   overflow: hidden;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.2s ease;
 
   &:hover {
-    border-color: var(--border-strong);
+    border-color: var(--border);
   }
 
   &[open] {
-    background: var(--surface-card);
-    border-color: var(--border-strong);
+    background: color-mix(in oklab, var(--surface-card) 82%, transparent);
+    border-color: var(--border);
     box-shadow: var(--shadow-xs);
   }
 
@@ -1285,7 +1542,7 @@ button {
   padding: 8px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  background: var(--surface-card);
+  background: color-mix(in oklab, var(--surface-card) 80%, transparent);
 
   .tool-state {
     flex: 0 0 auto;
@@ -1296,7 +1553,8 @@ button {
   }
 
   &.is-running .tool-state {
-    background: var(--primary);
+    background: var(--brass-solid);
+    box-shadow: 0 0 10px color-mix(in oklab, var(--brass-solid) 60%, transparent);
     animation: pulse 1.2s ease-in-out infinite;
   }
 
@@ -1361,7 +1619,7 @@ button {
   padding: 7px 9px;
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
-  background: var(--surface-card);
+  background: color-mix(in oklab, var(--surface-card) 78%, transparent);
 
   &.is-latest {
     border-color: var(--primary-border);
@@ -1401,9 +1659,9 @@ button {
 .markdown-body {
   color: var(--text);
   font-size: 14.5px;
-  line-height: 1.75;
+  line-height: 1.78;
   word-break: break-word;
-  max-width: 78ch;
+  max-width: 76ch;
 
   > :first-child {
     margin-top: 0;
@@ -1464,13 +1722,13 @@ button {
     text-wrap: pretty;
 
     &::marker {
-      color: var(--text-muted);
+      color: var(--primary);
     }
   }
 
   blockquote {
     padding: 8px 14px;
-    border-left: 3px solid var(--primary-border);
+    border-left: 3px solid var(--primary);
     background: var(--surface-subtle);
     color: var(--text-secondary);
     border-radius: 0 10px 10px 0;
@@ -1492,7 +1750,7 @@ button {
     border: 1px solid var(--border);
     overflow-x: auto;
     scrollbar-width: thin;
-    box-shadow: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.03));
+    box-shadow: inset 0 1px 0 var(--border-glow);
 
     code {
       padding: 0;
@@ -1571,7 +1829,7 @@ button {
   vertical-align: -0.15em;
   border-radius: 3px;
   background: linear-gradient(180deg, var(--primary), color-mix(in oklab, var(--primary) 55%, transparent));
-  box-shadow: 0 0 10px color-mix(in oklab, var(--primary) 55%, transparent);
+  box-shadow: 0 0 10px color-mix(in oklab, var(--primary) 60%, transparent);
   animation: cursor-blink 1s ease-in-out infinite;
 }
 
@@ -1584,7 +1842,7 @@ button {
 }
 
 .working-text {
-  background: linear-gradient(90deg, var(--text-muted) 0%, var(--text-strong) 45%, var(--text-muted) 90%);
+  background: linear-gradient(90deg, var(--text-muted) 0%, var(--brass) 42%, var(--text-secondary) 70%, var(--text-muted) 100%);
   background-size: 220% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -1617,7 +1875,7 @@ progress.spinner {
   }
 }
 
-/* ========== 输入区 ========== */
+/* ========== 输入区：悬浮信号坞 ========== */
 
 .composer-area {
   position: relative;
@@ -1630,8 +1888,8 @@ progress.spinner {
     left: 0;
     right: 0;
     bottom: 100%;
-    height: 36px;
-    background: linear-gradient(to top, color-mix(in oklab, var(--surface-page) 84%, transparent), transparent);
+    height: 44px;
+    background: linear-gradient(to top, color-mix(in oklab, var(--surface-page) 86%, transparent), transparent);
     pointer-events: none;
   }
 }
@@ -1644,28 +1902,30 @@ progress.spinner {
 
 .composer {
   position: relative;
-  border: 1px solid color-mix(in oklab, var(--border-strong) 88%, transparent);
-  border-radius: 20px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--surface-elevated) 94%, transparent),
-    color-mix(in oklab, var(--surface-card) 90%, transparent)
-  );
-  backdrop-filter: blur(14px) saturate(1.1);
-  box-shadow: var(--shadow-md), inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.05));
+  border: 1px solid color-mix(in oklab, var(--border-strong) 82%, transparent);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, transparent, transparent),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--surface-elevated) 92%, transparent),
+      color-mix(in oklab, var(--surface-card) 86%, transparent)
+    );
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
   padding: 12px 14px 10px;
   transition: border-color 0.2s ease, box-shadow 0.24s ease, background-color 0.2s ease,
     translate 0.24s var(--ease-out);
 
   &:hover {
-    border-color: color-mix(in oklab, var(--border-strong) 60%, var(--primary));
+    border-color: color-mix(in oklab, var(--border-strong) 55%, var(--primary));
   }
 
   &:focus-within {
     border-color: var(--primary);
     box-shadow: var(--shadow-focus), var(--shadow-md),
-      0 0 0 6px color-mix(in oklab, var(--primary) 7%, transparent);
-    translate: 0 -1px;
+      0 0 0 6px color-mix(in oklab, var(--primary) 8%, transparent);
+    translate: 0 -2px;
   }
 }
 
@@ -1724,6 +1984,7 @@ progress.spinner {
   height: 6px;
   border-radius: 50%;
   background: var(--primary);
+  box-shadow: 0 0 8px color-mix(in oklab, var(--primary) 70%, transparent);
 }
 
 .attach-btn {
@@ -1808,6 +2069,8 @@ progress.spinner {
 }
 
 .btn-send {
+  position: relative;
+  overflow: hidden;
   width: 38px;
   height: 38px;
   padding: 0;
@@ -1816,14 +2079,27 @@ progress.spinner {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  box-shadow: 0 8px 20px -8px color-mix(in oklab, var(--primary-solid) 70%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: 0 8px 20px -8px color-mix(in oklab, var(--primary-solid) 72%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+
+  .ripple {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    margin: -7px 0 0 -7px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+    animation: ripple-out 0.55s var(--ease-out) forwards;
+  }
 
   &:not(:disabled):hover {
     translate: 0 -2px;
     scale: 1.04;
-    box-shadow: 0 12px 26px -8px color-mix(in oklab, var(--primary-solid) 80%, transparent),
-      inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    box-shadow: 0 12px 26px -8px color-mix(in oklab, var(--primary-solid) 82%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.28);
 
     svg {
       translate: 0 -1px;
@@ -1833,6 +2109,17 @@ progress.spinner {
   &:not(:disabled):active {
     scale: 0.92;
     translate: 0 0;
+  }
+}
+
+@keyframes ripple-out {
+  from {
+    opacity: 0.7;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+    scale: 6;
   }
 }
 
@@ -1948,7 +2235,7 @@ progress.spinner {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--surface-subtle);
+  background: color-mix(in oklab, var(--surface-subtle) 88%, transparent);
   font-size: 12px;
   color: var(--text-secondary);
 }
@@ -1973,6 +2260,7 @@ progress.spinner {
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface-card);
+  transition: border-color 0.2s ease, translate 0.2s var(--ease-out);
 
   small {
     font-size: 11px;
@@ -1986,11 +2274,11 @@ progress.spinner {
   }
 
   &.is-total {
-    border-color: var(--primary-border);
-    background: var(--primary-soft);
+    border-color: var(--brass-border);
+    background: var(--brass-soft);
 
     strong {
-      color: var(--primary);
+      color: var(--brass);
     }
   }
 }
@@ -2122,7 +2410,7 @@ progress.spinner {
   align-items: center;
   justify-content: center;
   border: 2px dashed var(--primary);
-  border-radius: 20px;
+  border-radius: 22px;
   background: color-mix(in oklab, var(--primary) 12%, var(--surface-card));
   backdrop-filter: blur(4px);
   color: var(--primary);
@@ -2179,8 +2467,8 @@ progress.spinner {
   position: fixed;
   inset: 0;
   z-index: 15;
-  background: light-dark(rgba(15, 23, 42, 0.38), rgba(0, 0, 0, 0.6));
-  backdrop-filter: blur(3px);
+  background: light-dark(rgba(8, 30, 32, 0.4), rgba(0, 0, 0, 0.62));
+  backdrop-filter: blur(4px);
 }
 
 dialog.modal {
@@ -2206,25 +2494,36 @@ dialog.modal {
   }
 
   &::backdrop {
-    background: light-dark(rgba(15, 23, 42, 0.46), rgba(0, 0, 0, 0.66));
-    backdrop-filter: blur(5px);
+    background: light-dark(rgba(8, 30, 32, 0.48), rgba(0, 0, 0, 0.68));
+    backdrop-filter: blur(6px);
   }
 }
 
 .modal-card {
+  position: relative;
   width: 100%;
   max-width: 420px;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
-  border-radius: 20px;
-  box-shadow: var(--shadow-lg);
+  border-radius: 22px;
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--border-glow);
   padding: 24px;
+  overflow: hidden;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--primary), transparent);
+  }
 
   h2 {
     margin: 0 0 8px;
-    font-size: 17px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
+    font-family: var(--font-display);
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
     color: var(--text-strong);
     text-wrap: balance;
   }
@@ -2300,23 +2599,34 @@ dialog.modal {
 /* ========== 响应式：窄屏侧栏抽屉化 ========== */
 
 @media (max-width: 860px) {
+  .workspace {
+    padding: 0;
+    gap: 0;
+  }
+
   .sidebar {
     position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(320px, 86vw);
+    top: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: min(310px, 84vw);
     flex: none;
-    transform: translateX(-105%);
+    transform: translateX(calc(-100% - 16px));
     visibility: hidden;
-    transition: transform 0.3s var(--ease-spring), visibility 0s linear 0.3s;
+    transition: transform 0.32s var(--ease-spring), visibility 0s linear 0.32s;
     box-shadow: var(--shadow-lg);
   }
 
   .sidebar.is-open {
     transform: translateX(0);
     visibility: visible;
-    transition: transform 0.3s var(--ease-spring), visibility 0s;
+    transition: transform 0.32s var(--ease-spring), visibility 0s;
+  }
+
+  .main {
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
   }
 
   .mobile-toggle {
@@ -2327,13 +2637,22 @@ dialog.modal {
     padding: 0 14px;
   }
 
+  .header::before {
+    inset: 0;
+    border-radius: 0;
+  }
+
+  .main.is-scrolled .header::before {
+    inset: 6px 10px;
+  }
+
   .thread {
     padding: 0 16px;
     gap: 22px;
   }
 
   .scroll {
-    padding-top: 20px;
+    padding-top: 18px;
   }
 
   .composer-area {
@@ -2366,7 +2685,12 @@ dialog.modal {
   }
 
   .answer {
-    padding-left: 0;
+    margin-left: 0;
+    padding: 2px 12px 12px;
+  }
+
+  .answer-heading {
+    margin-left: 0;
   }
 
   .composer-hint span:last-child {
@@ -2375,6 +2699,16 @@ dialog.modal {
 
   .welcome {
     padding: 12px 0 28px;
+  }
+
+  .welcome::before {
+    width: 240px;
+    height: 240px;
+  }
+
+  .welcome::after {
+    width: 168px;
+    height: 168px;
   }
 }
 
@@ -2403,7 +2737,15 @@ dialog.modal {
 
 @media (prefers-reduced-motion: no-preference) {
   .message {
-    animation: message-in 0.36s var(--ease-out) both;
+    animation: message-in 0.4s var(--ease-out) both;
+  }
+
+  .message-user {
+    animation-name: message-in-user;
+  }
+
+  .message-assistant {
+    animation-name: message-in-assistant;
   }
 
   .welcome {
@@ -2411,35 +2753,34 @@ dialog.modal {
   }
 
   .welcome > * {
-    animation: rise-in 0.5s var(--ease-out) both;
+    animation: rise-in 0.55s var(--ease-out) both;
   }
 
   .welcome > :nth-child(2) {
-    animation-delay: 0.04s;
+    animation-delay: 0.05s;
   }
 
   .welcome > :nth-child(3) {
-    animation-delay: 0.08s;
+    animation-delay: 0.1s;
   }
 
   .welcome > :nth-child(4) {
-    animation-delay: 0.12s;
+    animation-delay: 0.15s;
   }
 
   .welcome > :nth-child(5) {
-    animation-delay: 0.16s;
+    animation-delay: 0.2s;
   }
 
   .welcome-symbol {
-    animation: rise-in 0.55s var(--ease-out) both, symbol-float 7s ease-in-out 0.6s infinite,
-      brand-shift 9s ease-in-out infinite;
+    animation: rise-in 0.6s var(--ease-out) both, symbol-float 7s ease-in-out 0.7s infinite;
   }
 
   .alert:not([hidden]),
   .queue-hint:not([hidden]),
   .permission-hint:not([hidden]),
   .token-bar:not([hidden]) {
-    animation: alert-in 0.24s var(--ease-out) both;
+    animation: alert-in 0.26s var(--ease-out) both;
   }
 
   .attachments:not([hidden]) .attachment {
@@ -2461,16 +2802,18 @@ dialog.modal {
 
   dialog.modal {
     opacity: 0;
-    translate: 0 14px;
-    scale: 0.97;
-    transition: opacity 0.22s ease, translate 0.28s var(--ease-out), scale 0.28s var(--ease-out),
-      display 0.28s allow-discrete, overlay 0.28s allow-discrete;
+    translate: 0 18px;
+    scale: 0.94;
+    filter: blur(6px);
+    transition: opacity 0.22s ease, translate 0.32s var(--ease-out), scale 0.32s var(--ease-out),
+      filter 0.26s ease, display 0.32s allow-discrete, overlay 0.32s allow-discrete;
     transition-behavior: allow-discrete;
 
     &[open] {
       opacity: 1;
       translate: 0 0;
       scale: 1;
+      filter: blur(0);
     }
 
     &::backdrop {
@@ -2487,8 +2830,9 @@ dialog.modal {
   @starting-style {
     dialog.modal[open] {
       opacity: 0;
-      translate: 0 14px;
-      scale: 0.97;
+      translate: 0 18px;
+      scale: 0.94;
+      filter: blur(6px);
     }
 
     dialog.modal[open]::backdrop {
@@ -2497,29 +2841,37 @@ dialog.modal {
   }
 
   .backdrop:not([hidden]) {
-    animation: fade-in 0.22s ease-out both;
+    animation: fade-in 0.24s ease-out both;
   }
 }
 
 @keyframes message-in {
   from {
     opacity: 0;
-    translate: 0 10px;
+    translate: 0 12px;
     scale: 0.985;
   }
 }
 
-@keyframes welcome-in {
+@keyframes message-in-user {
   from {
     opacity: 0;
-    translate: 0 12px;
+    translate: 18px 8px;
+    scale: 0.96;
+  }
+}
+
+@keyframes message-in-assistant {
+  from {
+    opacity: 0;
+    translate: -10px 10px;
   }
 }
 
 @keyframes rise-in {
   from {
     opacity: 0;
-    translate: 0 10px;
+    translate: 0 12px;
   }
 }
 
@@ -2556,13 +2908,9 @@ dialog.modal {
   }
 }
 
-@keyframes brand-shift {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
+@keyframes sheen-spin {
+  to {
+    rotate: 1turn;
   }
 }
 
@@ -2570,9 +2918,13 @@ dialog.modal {
   0%,
   100% {
     translate: 0 0;
+    box-shadow: 0 20px 44px -18px color-mix(in oklab, var(--primary-solid) 78%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
   }
   50% {
-    translate: 0 -6px;
+    translate: 0 -7px;
+    box-shadow: 0 28px 52px -18px color-mix(in oklab, var(--primary-solid) 90%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.34);
   }
 }
 
@@ -2601,7 +2953,8 @@ dialog.modal {
   .tool-step.is-running .tool-state,
   .message-assistant.is-streaming .agent-avatar::after,
   .main::before,
-  .brand-symbol,
+  .brand-symbol::after,
+  .welcome::before,
   .welcome-symbol,
   .working-text {
     animation: none;
@@ -2610,6 +2963,10 @@ dialog.modal {
   .working-text {
     color: var(--text-muted);
     background: none;
+  }
+
+  .header::after {
+    display: none;
   }
 
   progress.spinner {
@@ -2625,7 +2982,8 @@ dialog.modal {
   .skip-link,
   .sidebar,
   .account,
-  .attachment {
+  .attachment,
+  .header::before {
     transition-property: background-color, border-color, color, box-shadow, opacity;
   }
 
@@ -2649,11 +3007,12 @@ dialog.modal {
 
 @media (prefers-contrast: more) {
   :root {
-    --border: light-dark(#94a3b8, #64748b);
-    --border-strong: light-dark(#64748b, #94a3b8);
-    --border-subtle: light-dark(#cbd5e1, #475569);
-    --text-secondary: light-dark(#334155, #cbd5e1);
-    --text-muted: light-dark(#475569, #a8b5cc);
+    --border: light-dark(#5f7378, #6f8890);
+    --border-strong: light-dark(#3d5157, #94acb4);
+    --border-subtle: light-dark(#a9bbbe, #3d525a);
+    --text: light-dark(#06121a, #f2f9fa);
+    --text-secondary: light-dark(#243640, #cfe0e5);
+    --text-muted: light-dark(#34464f, #aec2c9);
   }
 }
 
@@ -2664,7 +3023,8 @@ dialog.modal {
   .confirm-card,
   .account,
   .search input,
-  .modal-card {
+  .modal-card,
+  .answer {
     border: 1px solid CanvasText;
   }
 
@@ -2687,5 +3047,11 @@ dialog.modal {
   .working-text {
     color: CanvasText;
     background: none;
+  }
+
+  .welcome::before,
+  .welcome::after,
+  .header::after {
+    display: none;
   }
 }

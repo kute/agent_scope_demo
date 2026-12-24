@@ -37,6 +37,30 @@
     { id: 'metrics', title: '指标监控' },
   ];
 
+  /** 导航图标（内联 SVG，与聊天页保持同一套线性图标语言）。 */
+  const SECTION_ICONS = {
+    model:
+      '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>',
+    prompt:
+      '<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9h8M8 12h5"/>',
+    sessions:
+      '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    history:
+      '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    permissions:
+      '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/>',
+    compaction:
+      '<path d="M4 9h16M4 15h16"/><path d="M9 5l3 3 3-3M9 19l3-3 3 3"/>',
+    skills:
+      '<path d="M12 3l2.2 5.3L20 10l-5.8 1.7L12 17l-2.2-5.3L4 10l5.8-1.7L12 3z"/><path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/>',
+    tools:
+      '<path d="M14.5 6.5a4 4 0 0 0-5.4 5.4L4 17l3 3 5.1-5.1a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4 2.6-2.6z"/>',
+    audit:
+      '<path d="M6 3h9l4 4v14H6V3z"/><path d="M15 3v4h4M9 12h7M9 16h7"/>',
+    metrics:
+      '<path d="M4 19V5M4 19h16"/><path d="M7 15l4-5 3 3 4-6"/>',
+  };
+
   const state = {
     token: sessionStorage.getItem(STORAGE_TOKEN) || '',
     section: 'model',
@@ -74,6 +98,9 @@
     el.toast.textContent = message;
     el.toast.classList.toggle('is-error', !!isError);
     el.toast.hidden = false;
+    el.toast.classList.remove('is-pop');
+    void el.toast.offsetWidth;
+    el.toast.classList.add('is-pop');
     window.clearTimeout(toast.timer);
     toast.timer = window.setTimeout(() => {
       el.toast.hidden = true;
@@ -186,15 +213,30 @@
   function renderNav() {
     el.navList.textContent = '';
     for (const section of SECTIONS) {
-      const button = createElement('button', 'nav-item' + (section.id === state.section ? ' is-active' : ''));
+      const active = section.id === state.section;
+      const button = createElement('button', 'nav-item' + (active ? ' is-active' : ''));
       button.type = 'button';
-      button.textContent = section.title;
+      button.dataset.section = section.id;
+      if (active) button.setAttribute('aria-current', 'page');
+      const icon = createElement('span', 'nav-icon');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML =
+        '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" ' +
+        'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+        (SECTION_ICONS[section.id] || '') +
+        '</svg>';
+      button.append(icon, createElement('span', 'nav-label', section.title));
       button.addEventListener('click', () => {
         state.section = section.id;
         renderNav();
         renderSection();
+        window.scrollTo({ top: 0 });
       });
       el.navList.append(button);
+      if (active && el.navList.scrollWidth > el.navList.clientWidth) {
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        button.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+      }
     }
   }
 
@@ -202,13 +244,16 @@
     const section = SECTIONS.find((item) => item.id === state.section) || SECTIONS[0];
     el.sectionTitle.textContent = section.title;
     el.sectionBody.textContent = '';
-    el.sectionBody.append(createElement('p', 'empty', '加载中…'));
+    el.sectionBody.setAttribute('aria-busy', 'true');
+    el.sectionBody.append(createElement('p', 'empty is-loading', '加载中…'));
     try {
       await RENDERERS[section.id](el.sectionBody);
     } catch (error) {
       if (error.message === 'UNAUTHORIZED' || error.message === 'FORBIDDEN') return;
       el.sectionBody.textContent = '';
       el.sectionBody.append(createElement('p', 'empty', '加载失败：' + (error.message || error)));
+    } finally {
+      el.sectionBody.removeAttribute('aria-busy');
     }
   }
 
@@ -411,6 +456,7 @@
           state.section = 'history';
           renderNav();
           renderSection();
+          window.scrollTo({ top: 0 });
         });
         const remove = createElement('button', 'btn btn-danger', '删除');
         remove.type = 'button';
@@ -1041,6 +1087,13 @@
     state.agentConfig = null;
     renderSection();
   });
+  window.addEventListener(
+    'scroll',
+    () => {
+      document.body.classList.toggle('is-scrolled', window.scrollY > 4);
+    },
+    { passive: true }
+  );
 
   (async function initialize() {
     try {

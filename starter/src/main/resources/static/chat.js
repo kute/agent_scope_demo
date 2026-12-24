@@ -36,7 +36,6 @@
   // ========== 常量 ==========
 
   const STORAGE_API_KEY = 'agentscope.chat.apiKey';
-  const STORAGE_THEME = 'agentscope.chat.theme';
   const STORAGE_SESSION = 'agentscope.chat.activeSession';
   const SESSION_PAGE_SIZE = 50;
   const MESSAGE_PAGE_SIZE = 100;
@@ -61,7 +60,6 @@
 
   const state = {
     apiKey: localStorage.getItem(STORAGE_API_KEY) || '',
-    theme: localStorage.getItem(STORAGE_THEME) || 'light',
     me: null,
     sessions: [],
     activeSessionId: null,
@@ -100,11 +98,11 @@
   const $ = (id) => document.getElementById(id);
   const el = {
     sidebar: $('sidebar'),
+    main: $('main'),
     backdrop: $('backdrop'),
     sessions: $('sessions'),
     newChat: $('newChat'),
     search: $('search'),
-    themeToggle: $('themeToggle'),
     accountName: $('accountName'),
     accountState: $('accountState'),
     mobileToggle: $('mobileToggle'),
@@ -1227,14 +1225,29 @@
   function buildWelcome() {
     const wrap = createElement('div', 'welcome');
     const symbol = createElement('div', 'welcome-symbol');
+    symbol.setAttribute('aria-hidden', 'true');
     symbol.innerHTML =
-      '<svg viewBox="0 0 24 24" width="26" height="26" fill="none">' +
+      '<svg viewBox="0 0 24 24" width="28" height="28" fill="none">' +
       '<path d="M12 3a9 9 0 1 0 9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
       '<circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg>';
+    const hints = createElement('div', 'welcome-hints');
+    for (const text of ['帮我梳理一下思路', '写一段代码', '解释一个概念']) {
+      const chip = createElement('button', 'welcome-chip', text);
+      chip.type = 'button';
+      chip.addEventListener('click', () => {
+        el.input.value = text;
+        autoGrow();
+        updateComposer();
+        el.input.focus();
+      });
+      hints.append(chip);
+    }
     wrap.append(
       symbol,
-      createElement('h2', '', 'Agent'),
-      createElement('p', '', '发送消息开始对话，支持流式输出、思考过程与工具调用展示。')
+      createElement('span', 'welcome-eyebrow', 'AI 助手'),
+      createElement('h2', '', '今天想聊点什么？'),
+      createElement('p', '', '发送消息开始对话，支持流式输出、思考过程与工具调用展示。'),
+      hints
     );
     return wrap;
   }
@@ -1254,8 +1267,10 @@
       node.append(bubble);
     } else if (message.role === 'assistant') {
       const heading = createElement('div', 'answer-heading');
-      heading.append(createElement('span', 'agent-avatar', 'A'), createElement('strong', '', 'Agent'));
-      const status = createElement('span', '');
+      const avatar = createElement('span', 'agent-avatar', 'A');
+      avatar.setAttribute('aria-hidden', 'true');
+      heading.append(avatar, createElement('strong', '', 'Agent'));
+      const status = createElement('span', 'answer-status');
       heading.append(status);
       node.parts.status = status;
 
@@ -1265,9 +1280,10 @@
       const tools = buildPanel('tools');
       const body = createElement('div', 'markdown-body');
       const actions = createElement('div', 'answer-actions');
-      const copy = createElement('button', 'btn btn-text', '复制回答');
+      const copy = createElement('button', 'btn btn-text copy-btn', '复制回答');
       copy.type = 'button';
-      copy.addEventListener('click', () => copyText(message.id));
+      copy.setAttribute('aria-label', '复制回答');
+      copy.addEventListener('click', () => copyText(message.id, copy));
       actions.append(copy);
 
       answer.append(inject.panel, thinking.panel, tools.panel, body, actions);
@@ -1294,7 +1310,9 @@
     const panel = createElement('details', 'panel panel-' + kind);
     const summary = createElement('summary', '');
     const label = createElement('span', 'panel-label', '');
-    summary.append(createElement('span', 'panel-icon'), label);
+    const icon = createElement('span', 'panel-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    summary.append(icon, label);
     const body = createElement('div', 'panel-body');
     panel.append(summary, body);
     return { panel, label, body };
@@ -1410,12 +1428,19 @@
     }
 
     parts.body.innerHTML = renderMarkdown(message.text || '');
+    node.classList.toggle('is-streaming', !!message.streaming);
     if (message.streaming) {
       if (message.text) {
-        parts.body.append(createElement('span', 'cursor'));
+        const cursor = createElement('span', 'cursor');
+        cursor.setAttribute('aria-hidden', 'true');
+        parts.body.append(cursor);
       } else {
-        const working = createElement('span', 'working', '正在整理思路');
-        working.append(createElement('span', '', '···'));
+        const working = createElement('span', 'working');
+        working.setAttribute('role', 'status');
+        const spinner = document.createElement('progress');
+        spinner.className = 'spinner';
+        spinner.setAttribute('aria-label', '正在生成');
+        working.append(spinner, createElement('span', 'working-text', '正在整理思路'));
         parts.body.append(working);
       }
     }
@@ -1515,11 +1540,19 @@
     return '';
   }
 
-  async function copyText(messageId) {
+  async function copyText(messageId, button) {
     const message = currentMessages().find((item) => item.id === messageId);
     if (!message) return;
     try {
       await navigator.clipboard.writeText(message.text || '');
+      if (button) {
+        button.textContent = '已复制';
+        button.classList.add('is-copied');
+        window.setTimeout(() => {
+          button.textContent = '复制回答';
+          button.classList.remove('is-copied');
+        }, 1600);
+      }
     } catch {
       showError('复制失败，请手动选择文字复制');
     }
@@ -1727,12 +1760,12 @@
     state.pendingDelete = session;
     el.deleteDesc.textContent =
       '确定删除对话「' + sessionTitle(session) + '」吗？删除后会话消息与运行记录将一并清理，无法恢复。';
-    el.deleteModal.hidden = false;
+    if (!el.deleteModal.open) el.deleteModal.showModal();
   }
 
   function closeDeleteModal() {
     state.pendingDelete = null;
-    el.deleteModal.hidden = true;
+    if (el.deleteModal.open) el.deleteModal.close();
   }
 
   async function confirmDelete() {
@@ -2038,29 +2071,33 @@
     el.errorText.textContent = '';
   }
 
-  function applyTheme() {
-    document.documentElement.setAttribute('data-theme', state.theme);
-    el.themeToggle.textContent = state.theme === 'dark' ? '切换到浅色' : '切换到深色';
-  }
-
   function openSidebar() {
     el.sidebar.classList.add('is-open');
     el.backdrop.hidden = false;
+    el.mobileToggle.setAttribute('aria-expanded', 'true');
+    if (el.main) el.main.inert = true;
+    el.newChat.focus({ preventScroll: true });
   }
 
   function closeSidebar() {
+    const wasOpen = el.sidebar.classList.contains('is-open');
     el.sidebar.classList.remove('is-open');
     el.backdrop.hidden = true;
+    el.mobileToggle.setAttribute('aria-expanded', 'false');
+    if (el.main) el.main.inert = false;
+    if (wasOpen && window.matchMedia('(max-width: 860px)').matches) {
+      el.mobileToggle.focus({ preventScroll: true });
+    }
   }
 
   function openApiKeyModal() {
     el.apiKeyInput.value = state.apiKey;
-    el.apiKeyModal.hidden = false;
+    if (!el.apiKeyModal.open) el.apiKeyModal.showModal();
     el.apiKeyInput.focus();
   }
 
   function closeApiKeyModal() {
-    el.apiKeyModal.hidden = true;
+    if (el.apiKeyModal.open) el.apiKeyModal.close();
   }
 
   function saveApiKey() {
@@ -2162,18 +2199,25 @@
       state.search = el.search.value;
       renderSessions();
     });
-    el.themeToggle.addEventListener('click', () => {
-      state.theme = state.theme === 'dark' ? 'light' : 'dark';
-      try {
-        localStorage.setItem(STORAGE_THEME, state.theme);
-      } catch {
-        // 忽略存储异常
-      }
-      applyTheme();
-    });
     el.errorClose.addEventListener('click', hideError);
     el.mobileToggle.addEventListener('click', openSidebar);
     el.backdrop.addEventListener('click', closeSidebar);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && el.sidebar.classList.contains('is-open')) closeSidebar();
+    });
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 860 && el.sidebar.classList.contains('is-open')) closeSidebar();
+    });
+    for (const dialog of [el.apiKeyModal, el.deleteModal]) {
+      dialog.addEventListener('click', (event) => {
+        if (event.target !== dialog) return;
+        if (dialog === el.deleteModal) closeDeleteModal();
+        else closeApiKeyModal();
+      });
+    }
+    el.deleteModal.addEventListener('close', () => {
+      state.pendingDelete = null;
+    });
     el.toBottom.addEventListener('click', () => {
       state.follow = true;
       el.toBottom.hidden = true;
@@ -2184,6 +2228,7 @@
       const away = node.scrollHeight - node.scrollTop - node.clientHeight > 100;
       state.follow = !away;
       el.toBottom.hidden = !away;
+      if (el.main) el.main.classList.toggle('is-scrolled', node.scrollTop > 4);
     });
     el.apiKeySave.addEventListener('click', saveApiKey);
     el.apiKeyCancel.addEventListener('click', closeApiKeyModal);
@@ -2212,7 +2257,6 @@
   // ========== 启动 ==========
 
   async function initialize() {
-    applyTheme();
     updateComposer();
     renderThread(true);
     await loadMe();

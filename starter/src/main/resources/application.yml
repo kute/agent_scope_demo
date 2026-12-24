@@ -40,6 +40,15 @@ spring:
     multipart:
       max-in-memory-size: 1MB
       max-disk-usage-per-part: 16MB
+  # ===== 静态资源缓存策略 =====
+  # 静态资源（chat.css / chat.js / admin.css / admin.js 等）统一返回 Cache-Control: no-cache，
+  # 浏览器每次都会带 If-Modified-Since / If-None-Match 回源校验，避免按 Last-Modified 做启发式缓存，
+  # 导致页面 HTML 已更新而 CSS/JS 仍命中旧缓存（WebFlux 静态资源处理器同样读取该配置）。
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
   profiles:
     # 默认激活 local profile，加载本地 application-local.yml（该文件不入库，缺失时使用下面的默认配置）
     active: ${SPRING_PROFILES_ACTIVE:local}

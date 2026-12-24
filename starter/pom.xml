@@ -95,6 +95,13 @@
         <dependency>
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-extensions-rag-bailian</artifactId>
+            <exclusions>
+                <!-- 排除 tea-openapi 传递泄漏的 JaCoCo 覆盖率 agent：运行时仅应通过 -javaagent 使用，且其签名失效会导致 Log4j2 检查 OSGI 环境时报 SecurityException -->
+                <exclusion>
+                    <groupId>org.jacoco</groupId>
+                    <artifactId>org.jacoco.agent</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <!-- 沙箱后端：Kubernetes / Daytona / E2B / AgentRun（Docker 为 Harness 内置） -->
         <dependency>

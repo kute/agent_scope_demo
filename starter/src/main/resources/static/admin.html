@@ -2,19 +2,42 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f5f7fd" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#080c16" media="(prefers-color-scheme: dark)" />
     <title>Agent 管理后台</title>
-    <link rel="stylesheet" href="/admin.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232563eb'/%3E%3Cpath d='M12 5a7 7 0 1 0 7 7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='2.6' fill='white'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/admin.css?v=20261224e" />
   </head>
   <body>
     <!-- 登录卡片：未登录或后台未启用时展示 -->
     <main class="login" id="login" hidden>
       <form class="login-card" id="loginForm">
-        <h1>管理后台</h1>
+        <div class="login-brand">
+          <span class="brand-symbol" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+              <path
+                d="M12 3a9 9 0 1 0 9 9"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+              <circle cx="12" cy="12" r="3.2" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="login-brand-text">
+            <h1>管理后台</h1>
+            <small>AgentScope 脚手架</small>
+          </span>
+        </div>
         <p class="login-desc" id="loginDesc">请输入管理密码（对应 <code>demo.admin.password</code>）。</p>
         <input type="password" id="password" placeholder="管理密码" autocomplete="off" aria-label="管理密码" />
-        <div class="login-error" id="loginError" hidden></div>
-        <button type="submit" class="btn btn-primary" id="loginSubmit">进入后台</button>
+        <div class="login-error" id="loginError" role="alert" hidden></div>
+        <button type="submit" class="btn btn-primary btn-block" id="loginSubmit">进入后台</button>
         <a class="login-back" href="/chat">返回聊天页</a>
       </form>
     </main>
@@ -23,8 +46,21 @@
     <div class="admin" id="admin" hidden>
       <aside class="nav">
         <div class="nav-brand">
-          <strong>管理后台</strong>
-          <small>AgentScope 脚手架</small>
+          <span class="brand-symbol" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path
+                d="M12 3a9 9 0 1 0 9 9"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+              <circle cx="12" cy="12" r="3.2" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="nav-brand-text">
+            <strong>管理后台</strong>
+            <small>AgentScope 脚手架</small>
+          </span>
         </div>
         <nav id="navList" aria-label="后台模块"></nav>
         <div class="nav-footer">
@@ -37,7 +73,7 @@
         <header class="content-head">
           <h2 id="sectionTitle">模型配置</h2>
           <div class="content-actions">
-            <span class="toast" id="toast" hidden></span>
+            <span class="toast" id="toast" role="status" aria-live="polite" hidden></span>
             <button type="button" class="btn btn-default" id="refresh">刷新当前模块</button>
           </div>
         </header>
@@ -45,6 +81,6 @@
       </section>
     </div>
 
-    <script src="/admin.js"></script>
+    <script src="/admin.js?v=20261224e"></script>
   </body>
 </html>

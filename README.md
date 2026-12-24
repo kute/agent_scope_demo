@@ -2,11 +2,46 @@
 
 基于 **AgentScope Java 2.0.5** 与 **Spring Boot 3.1.12** 的基础 Agent 脚手架，覆盖核心组件与 Harness 能力。
 Agent 装配以 AgentScope 2.0.5 官方文档的 Builder API 为主，Spring 负责配置绑定与 Bean 生命周期管理。
+内置零构建聊天页面与管理后台（自动跟随系统浅色 / 深色），支持流式对话、思考过程、工具调用、HITL 确认、附件上传与 6 档权限模式；后端提供异步 Run API + SSE、Kafka 队列、模型配置热切换与多节点扩展能力。
 
 项目按职责分为两层，**脚手架能力与演示初始化内容不混放**：
 
 - `org.example.scaffold.*`：脚手架层。Agent 装配（配置绑定、模型、工具、中间件、权限、状态存储、`HarnessAgent`）、数据库持久化、AgentState 裁剪、工作区准备钩子都在这里；其中的工具、中间件是脚手架自带的示例实现，按业务替换即可，不属于演示初始化。
 - `org.example.demo.*`：演示初始化与演示运行内容。只放“为了让示例跑起来而准备的初始化数据/流程”和演示驱动：示例工作区模板复制（`DemoWorkspaceInitializer`）、示例默认权限模板（`DemoPermissionConfiguration` / `DemoPermissionPolicy`）、演示运行器（`AgentDemoRunner`）、Channel 演示（`ChannelDemo`）。生产环境中这些工作区、权限配置应提前准备完备（或由部署流程/配置中心下发），可直接删除本包。
+
+## 目录
+
+- [界面预览](#界面预览)
+- [文档](#文档)
+- [运行](#运行)
+  - [0. 外部依赖与数据库初始化（首次启动前必须执行）](#0-外部依赖与数据库初始化首次启动前必须执行)
+  - [1. 配置模型](#1-配置模型)
+  - [2. 启动](#2-启动)
+  - [3. 异步 Run API 与 SSE](#3-异步-run-api-与-sse)
+  - [4. 聊天页面](#4-聊天页面)
+  - [5. 管理后台](#5-管理后台)
+  - [6. 扩展能力与生产化配置](#6-扩展能力与生产化配置)
+- [目录结构](#目录结构)
+- [组件与代码映射](#组件与代码映射)
+- [Spring 管理方式](#spring-管理方式)
+- [数据库持久化（默认 SQLite，支持多数据库）](#数据库持久化默认-sqlite支持多数据库)
+- [说明](#说明)
+
+## 界面预览
+
+聊天页面与管理后台共用同一套设计语言，自动跟随系统浅色 / 深色，零构建随应用打包。
+
+| 聊天页面（浅色桌面端） | 聊天页面（深色桌面端） |
+| - | - |
+| ![聊天页面（浅色桌面端）](docs/images/chat-light-desktop.jpg) | ![聊天页面（深色桌面端）](docs/images/chat-dark-desktop.jpg) |
+
+| 管理后台登录页（浅色） | 管理后台模型配置（深色） |
+| - | - |
+| ![管理后台登录页（浅色）](docs/images/admin-login-light.jpg) | ![管理后台模型配置（深色）](docs/images/admin-model-dark.jpg) |
+
+移动端聊天页面：
+
+<img src="docs/images/chat-light-mobile.jpg" alt="聊天页面（移动端）" width="320" />
 
 ## 文档
 
@@ -65,7 +100,7 @@ sqlite3 .agentscope/agentscope.db ".backup '.agentscope/backups/agentscope-$(dat
 # cp .agentscope/backups/agentscope-YYYYMMDD-HHMMSS.db .agentscope/agentscope.db
 ```
 
-> 多实例共享数据库时 SQLite 本地文件仅适合单机验证；跨主机多实例请按第 9 节切换 MySQL / PostgreSQL 等共享数据库。
+> 多实例共享数据库时 SQLite 本地文件仅适合单机验证；跨主机多实例请按「数据库持久化 → 切换其他数据库」切换 MySQL / PostgreSQL 等共享数据库。
 
 #### 0.2 Docker Compose 启动 Kafka（仅本地开发）
 
@@ -277,7 +312,7 @@ WebFlux 提供长任务 Run API：`POST` 创建 run 后立即返回 `runId + str
 | `DELETE` | `/api/chat/attachments/{attachmentId}` | 删除尚未发送的附件 | `204` |
 | `GET` | `/api/chat/sessions/{sessionId}/pending-confirmations` | 查询会话中等待人工确认（ASK 权限）的工具调用 | `200` |
 | `GET` | `/api/chat/sessions/{sessionId}/permission-level` | 查询会话当前权限档位与全部可选档位 | `200` |
-| `PUT` | `/api/chat/sessions/{sessionId}/permission-level` | 切换会话权限档位（`ask` / `auto` / `full`，会话级持久化，下一次 run 生效） | `200` |
+| `PUT` | `/api/chat/sessions/{sessionId}/permission-level` | 切换会话权限档位（`ask` / `accept_edits` / `auto` / `explore` / `dont_ask` / `full`，会话级持久化，下一次 run 生效） | `200` |
 | `GET` | `/api/me` | 当前用户标识、角色与是否已认证 | `200` |
 | `GET` | `/chat` | 聊天页面入口（`/` 会重定向到 `/chat`） | `200 text/html` |
 
@@ -460,16 +495,24 @@ SSE 需要保持长连接并逐帧下发，部署时需关闭响应缓冲与压�
 随应用一起打包，**无需 Node、无需单独部署前端**。`ChatPageController` 把 `/chat` 映射到 `static/chat.html`，
 根路径 `/` 重定向到 `/chat`。
 
+| 聊天页面（浅色桌面端） | 聊天页面（深色桌面端） |
+| - | - |
+| ![聊天页面（浅色桌面端）](docs/images/chat-light-desktop.jpg) | ![聊天页面（深色桌面端）](docs/images/chat-dark-desktop.jpg) |
+
+移动端截图见顶部「界面预览」。
+
 页面能力：
 
+- **视觉与动效**：极光光晕 + 细网格 + 噪点背景、玻璃拟态侧栏与输入区、统一线性图标与品牌符号；遵循 Chrome Modern Web Guidance（对比度、`prefers-reduced-motion`、`:has()`、CSS 嵌套、`@starting-style`、原生 `<dialog>`、焦点可见性与跳过导航链接），零外部依赖、离线可用；
 - 左侧会话列表：分页加载会话（标题取该会话首条用户消息）、搜索过滤、新建对话、删除会话（存在活跃 run 时提示先取消）；
-- 右侧消息流：用户气泡、助手回答（Markdown 渲染）、思考过程折叠面板、工具调用步骤列表（运行中/成功/失败态与耗时）、复制回答;
+- 右侧消息流：用户气泡、助手回答（Markdown 渲染）、思考过程折叠面板、工具调用步骤列表（运行中/成功/失败态与耗时）、复制回答（复制后短暂显示「已复制」）；
+- **欢迎区**：空会话展示品牌符号、引导文案与快捷提示词（点击填入输入框）；
 - **思考过程（默认折叠）**：展开后可见一次 ReAct 循环的全部注入内容——提示词注入（系统提示词 / 运行时 hint）、
-  每次模型调用的历史消息注入与可用工具清单、工具调用的入参与结果增量;
+  每次模型调用的历史消息注入与可用工具清单、工具调用的入参与结果增量；
 - **中断续传**：流式输出期间仍可发送——直接发送则进入队列，当前 run 结束后自动发出；
-  点「中断并发送」则先取消当前 run、等待终态后立即发送新消息;
+  点「中断并发送」则先取消当前 run、等待终态后立即发送新消息；
 - **token 底栏**：页面底部实时显示分部分 token 消耗（输入 / 输出 / 缓存命中 / 缓存写入 / 推理 / 工具提示 / 合计）与模型调用次数，
-  后端同时打印 `[token] 模型调用用量` 与 `[token] run 汇总` 日志;
+  后端同时打印 `[token] 模型调用用量` 与 `[token] run 汇总` 日志；
 - **附件**：支持 **粘贴图片/文件**、**拖拽到对话框**、点「附件」选择文件；上传后在输入框上方以缩略图（图片）或文件卡片展示，可逐个移除；发送后图片直接显示在用户气泡中，历史消息同样带附件。图片以多模态 `ImageBlock` 进入模型输入，文本类附件截断内联，其余类型只给名称/类型/大小说明；
 - **工具确认（HITL）**：权限决策为 ASK 的工具（演示模板里是 `execute` shell 与 `delete_note`）不会直接执行，
   Agent 暂停并推送 `confirm_required` 事件，页面弹出确认卡片（工具名 + 入参 + 允许 / 拒绝）；
@@ -481,10 +524,11 @@ SSE 需要保持长连接并逐帧下发，部署时需关闭响应缓冲与压�
   「无需询问」保留禁止规则与工具内置安全检查，「完全访问」连禁止规则也放行（工具内置安全检查仍不可绕过）；切换档位不会隐式处理已经待确认的调用；
 - 流式链路：`POST /api/chat/runs` 创建 run 后，用 `fetch` + `ReadableStream` 订阅 `GET /api/chat/runs/{runId}/stream`，
   消费 `run_started` / `thinking` / `content` / `prompt` / `context` / `tool_start` / `tool_args` / `tool_result` /
-  `tool_end` / `usage` / `confirm_required` / `run_completed` / `run_failed` / `run_cancelled` 事件，
-  支持「停止生成」（`POST /api/chat/runs/{runId}/cancel`）与断线续流（`Last-Event-ID` 头 + `?lastEventId=` 兜底）;
-- 历史回放：切换会话时用 `GET /api/chat/sessions/{sessionId}/messages` 游标分页加载历史消息;
-- 主题与响应式：支持浅色/深色切换（记忆到 `localStorage`），窄屏自动折叠侧栏。
+  `tool_end` / `usage` / `confirm_required` / `external_execution_required` / `run_completed` / `run_failed` / `run_cancelled` 事件，
+  支持「停止生成」（`POST /api/chat/runs/{runId}/cancel`）与断线续流（`Last-Event-ID` 头 + `?lastEventId=` 兜底）；
+- 历史回放：切换会话时用 `GET /api/chat/sessions/{sessionId}/messages` 游标分页加载历史消息；
+- **主题与响应式**：通过 `color-scheme: light dark` 与 CSS `light-dark()` 自动跟随系统浅色 / 深色，不提供手动切换按钮；窄屏自动折叠侧栏，支持遮罩点击、`Esc` 关闭与焦点管理；
+- **静态资源版本与缓存**：页面引用带 `?v=` 版本参数的 `chat.css` / `chat.js`；服务端对静态资源统一返回 `Cache-Control: no-cache`（`spring.web.resources.cache.cachecontrol.no-cache=true`），浏览器每次回源校验，避免 HTML 已更新而 CSS/JS 仍命中旧缓存。
 
 鉴权说明：页面与静态资源已加入 `demo.auth.public-paths`（浏览器加载页面时无法携带 API Key），
 页面发起的 `/api/**` 请求仍按需附加 `X-API-Key`；鉴权关闭时使用 `demo.run.default-user-id` 作为本地默认用户。
@@ -539,6 +583,12 @@ export DEMO_ADMIN_PASSWORD='your-password'      # 或在 application-local.yml �
 ```
 
 登录后签发内存令牌（8 小时有效，应用重启后需重新登录），后续请求带 `X-Admin-Token` 头。
+
+| 管理后台登录页（浅色） | 管理后台模型配置（深色） |
+| - | - |
+| ![管理后台登录页（浅色）](docs/images/admin-login-light.jpg) | ![管理后台模型配置（深色）](docs/images/admin-model-dark.jpg) |
+
+界面与聊天页面共用同一套设计语言与设计令牌（极光 + 细网格 + 噪点背景、玻璃拟态、线性图标、统一品牌符号），同样通过 `color-scheme: light dark` 与 `light-dark()` 自动跟随系统浅色 / 深色，不提供手动切换；窄屏导航横向滚动并自动居中当前模块。页面引用带 `?v=` 版本参数的 `admin.css` / `admin.js`，静态资源同样使用 `Cache-Control: no-cache`。
 
 | 模块 | 能力 |
 | - | - |
@@ -681,6 +731,8 @@ starter/src/main/java/org/example
 
 ```text
 scaffold/
+├── admin/                        # AdminTokenService、AdminConfigService、AdminQueryService、AdminRegistryService、AdminAuthWebFilter
+├── attachment/                   # AttachmentStorage、本地 / OSS 存储策略与附件服务
 ├── auth/                         # AuthConfiguration、AuthWebFilter、ApiKeyIdentityProvider、RequestIdentity
 ├── chat/
 │   ├── config/RunConfiguration.java          # Run 业务服务、Worker、Reaper、发布器、SSE 服务装配（按 role 条件）
@@ -693,6 +745,7 @@ scaffold/
 │   └── worker/                               # RunWorker、RunLeaseManager、RunReaper、WorkerLifecycle
 ├── kafka/                        # KafkaConfiguration、KafkaRunQueue、KafkaRunEventLog、Topic/分区/初始化
 ├── controller/
+│   ├── admin/                                # 管理后台接口（登录 / 模型 / 系统提示词 / 会话 / 权限 / 自定义工具与技能 / 审计 / 指标）
 │   ├── advice/GlobalExceptionHandler.java    # 统一错误体 {code, message, traceId}
 │   ├── chat/ChatRunController.java           # Run API / SSE / 取消 / 历史消息
 │   ├── chat/ChatSessionController.java       # 会话列表 / 新建 / 删除
@@ -716,12 +769,13 @@ scaffold/
 - `starter/src/main/resources/db/`：数据库初始化脚本（`schema-*.sql`）
 - `starter/src/main/resources/workspace-template/`：工作区模板（AGENTS.md、MEMORY.md、knowledge/、skills/、subagents/、tools.json）
 - `starter/src/main/resources/skills/`：classpath 技能仓库示例
-- `starter/src/main/resources/static/`：内置聊天页面（`chat.html` / `chat.css` / `chat.js`，零构建随 jar 打包）
+- `starter/src/main/resources/static/`：内置聊天页面（`chat.html` / `chat.css` / `chat.js`）与管理后台（`admin.html` / `admin.css` / `admin.js`），零构建随 jar 打包
+- `docs/images/`：README 界面截图（聊天页面与管理后台）
 - 仓库根 `docker-compose.yml`（仅 Kafka KRaft）、`.env.example`、`scripts/dev-up.sh`：本地依赖编排与启动脚本
 
 ## 组件与代码映射
 
-| 截图要求 | 实现位置 | 说明 |
+| 能力 | 实现位置 | 说明 |
 | - | - | - |
 | 智能体 | `AgentConfiguration#harnessAgent` | `HarnessAgent.builder()` 装配，`destroyMethod = "close"` |
 | 消息与事件 | `EventPrinter`、`AgentDemoRunner#printMessageDemo`、`streamWithHitl` | `Msg` / `ContentBlock` 与 `AgentEvent` 流式事件 |

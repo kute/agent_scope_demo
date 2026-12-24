@@ -253,7 +253,7 @@ demo:
         enable-rewrite: false
 
     # 外部长期记忆（LongTermMemoryProperties，前缀 demo.agent.long-term-memory）
-    # 当前接入 Mem0：按 userId 隔离并缓存实例；mode: record / retrieve / both
+    # 当前接入 Mem0（应用层 Mem0Client）：按 userId 隔离并缓存存储实例；mode: record / retrieve / both
     long-term-memory:
       enabled: ${DEMO_AGENT_LTM_ENABLED:false}
       provider: mem0

@@ -4,21 +4,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
-import io.agentscope.core.memory.LongTermMemory;
+import io.agentscope.core.memory.mem0.Mem0AddRequest;
+import io.agentscope.core.memory.mem0.Mem0AddResponse;
+import io.agentscope.core.memory.mem0.Mem0Client;
+import io.agentscope.core.memory.mem0.Mem0SearchRequest;
+import io.agentscope.core.memory.mem0.Mem0SearchResponse;
+import io.agentscope.core.memory.mem0.Mem0SearchResult;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.middleware.AgentInput;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.example.scaffold.properties.LongTermMemoryProperties;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -45,7 +54,7 @@ class LongTermMemoryTest {
         properties.setMaxUserInstances(2);
         Mem0LongTermMemoryProvider provider = new Mem0LongTermMemoryProvider(properties);
 
-        LongTermMemory first = provider.forUser("u-1");
+        LongTermMemoryStore first = provider.forUser("u-1");
         assertSame(first, provider.forUser("u-1"));
         provider.forUser("u-2");
         provider.forUser("u-3");
@@ -54,17 +63,55 @@ class LongTermMemoryTest {
     }
 
     @Test
+    void shouldRetrieveAndRecordThroughMem0Client() {
+        Mem0Client client = mock(Mem0Client.class);
+        Mem0SearchResult first = new Mem0SearchResult();
+        first.setMemory("用户偏好中文回答");
+        Mem0SearchResult second = new Mem0SearchResult();
+        second.setMemory("用户常用 Java");
+        Mem0SearchResponse response = new Mem0SearchResponse();
+        response.setResults(List.of(first, second));
+        when(client.search(any(Mem0SearchRequest.class))).thenReturn(Mono.just(response));
+        when(client.add(any(Mem0AddRequest.class))).thenReturn(Mono.just(new Mem0AddResponse()));
+        Mem0LongTermMemoryStore store =
+                new Mem0LongTermMemoryStore(client, "u-1", "score-demo-agent", Map.of("tenant", "t1"));
+
+        assertEquals("用户偏好中文回答\n用户常用 Java", store.retrieve("你好").block());
+        store.record("你好", "你好，我是助手").block();
+
+        ArgumentCaptor<Mem0SearchRequest> searchCaptor = ArgumentCaptor.forClass(Mem0SearchRequest.class);
+        verify(client).search(searchCaptor.capture());
+        assertEquals("你好", searchCaptor.getValue().getQuery());
+        assertEquals("u-1", searchCaptor.getValue().getUserId());
+        assertEquals("score-demo-agent", searchCaptor.getValue().getFilters().get("agent_id"));
+        assertEquals("t1", searchCaptor.getValue().getFilters().get("tenant"));
+
+        ArgumentCaptor<Mem0AddRequest> addCaptor = ArgumentCaptor.forClass(Mem0AddRequest.class);
+        verify(client).add(addCaptor.capture());
+        Mem0AddRequest addRequest = addCaptor.getValue();
+        assertEquals("u-1", addRequest.getUserId());
+        assertEquals("score-demo-agent", addRequest.getAgentId());
+        assertEquals("t1", addRequest.getMetadata().get("tenant"));
+        assertEquals(2, addRequest.getMessages().size());
+        assertEquals("user", addRequest.getMessages().get(0).getRole());
+        assertEquals("你好", addRequest.getMessages().get(0).getContent());
+        assertEquals("assistant", addRequest.getMessages().get(1).getRole());
+        assertEquals("你好，我是助手", addRequest.getMessages().get(1).getContent());
+    }
+
+    @Test
     void shouldInjectMemoryAndRecordConversation() {
-        List<Msg> recorded = new ArrayList<>();
-        LongTermMemory memory = new LongTermMemory() {
+        List<String> recorded = new ArrayList<>();
+        LongTermMemoryStore memory = new LongTermMemoryStore() {
             @Override
-            public Mono<Void> record(List<Msg> msgs) {
-                recorded.addAll(msgs);
+            public Mono<Void> record(String userText, String assistantReply) {
+                recorded.add(userText);
+                recorded.add(assistantReply);
                 return Mono.empty();
             }
 
             @Override
-            public Mono<String> retrieve(Msg query) {
+            public Mono<String> retrieve(String query) {
                 return Mono.just("用户偏好中文回答");
             }
         };
@@ -90,8 +137,8 @@ class LongTermMemoryTest {
         assertEquals(2, captured.get().msgs().size());
         assertTrue(captured.get().msgs().get(0).getTextContent().contains("用户偏好中文回答"));
         assertEquals(2, recorded.size());
-        assertEquals("你好", recorded.get(0).getTextContent());
-        assertEquals("你好，我是助手", recorded.get(1).getTextContent());
+        assertEquals("你好", recorded.get(0));
+        assertEquals("你好，我是助手", recorded.get(1));
     }
 
     @Test

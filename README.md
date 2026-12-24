@@ -637,7 +637,7 @@ URL 仅支持 http/https，工具名不得与内置工具重名，入参 Schema 
 | - | - | - |
 | MCP 工具 | `demo.agent.mcp.*` | 支持 `stdio` / `sse` / `streamable-http`，由 Harness 管理连接生命周期；支持 allow/deny/strict-allow、工具过滤与注册监听 |
 | RAG 知识库 | `demo.agent.rag.*` | `provider=simple`（内存向量库 + DashScope/OpenAI Embedding）或 `bailian`；`mode=tool` 暴露检索工具，`mode=auto` 每次调用前自动检索注入上下文；可选启动目录导入 |
-| Mem0 长期记忆 | `demo.agent.long-term-memory.*` | 按 userId 有界缓存 Mem0 实例；`mode=record/retrieve/both`，调用前检索注入、结束后记录对话 |
+| Mem0 长期记忆 | `demo.agent.long-term-memory.*` | 应用层基于 `Mem0Client` 集成，按 userId 有界缓存存储实例；`mode=record/retrieve/both`，调用前检索注入、结束后记录对话 |
 | 沙箱与文件系统 | `demo.agent.filesystem.*` | 支持 `local` / `docker` / `kubernetes` / `e2b` / `daytona` / `agentrun` / `remote`；统一 `isolation-scope`（默认 `USER` 多租户分桶）；兼容旧 `demo.agent.sandbox-enabled` |
 | 技能市场 | `demo.agent.skills.market.*` | 支持 Git / MySQL / PostgreSQL 官方技能仓库；数据库仓库不自动建表，需先执行 `db/schema-skill-mysql.sql` 或 `db/schema-skill-postgresql.sql` |
 | 技能自学习与整理 | `demo.agent.skills.learning.*` | 技能管理工具、晋升门禁（`reject-all` / `local`）、环境/灰度/白名单过滤；后台整理由长生命周期维护 Agent 承载 |

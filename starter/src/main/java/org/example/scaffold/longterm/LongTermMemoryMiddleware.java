@@ -4,7 +4,6 @@ import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
-import io.agentscope.core.memory.LongTermMemory;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.middleware.AgentInput;
@@ -54,7 +53,7 @@ public class LongTermMemoryMiddleware implements MiddlewareBase {
         if (userId == null || userId.isBlank()) {
             return next.apply(input);
         }
-        LongTermMemory memory = provider.forUser(userId);
+        LongTermMemoryStore memory = provider.forUser(userId);
         String mode = properties.getMode() == null ? "both" : properties.getMode();
         boolean retrieve = !"record".equals(mode);
         boolean record = !"retrieve".equals(mode);
@@ -83,9 +82,8 @@ public class LongTermMemoryMiddleware implements MiddlewareBase {
     }
 
     private Mono<AgentInput> retrieveContext(
-            LongTermMemory memory, AgentInput input, String query) {
-        Msg queryMsg = Msg.builder().role(MsgRole.USER).textContent(query).build();
-        return memory.retrieve(queryMsg)
+            LongTermMemoryStore memory, AgentInput input, String query) {
+        return memory.retrieve(query)
                 .timeout(properties.getTimeout())
                 .map(text -> text == null ? "" : text.trim())
                 .defaultIfEmpty("")
@@ -105,14 +103,11 @@ public class LongTermMemoryMiddleware implements MiddlewareBase {
                 });
     }
 
-    private void record(LongTermMemory memory, String userText, String reply) {
+    private void record(LongTermMemoryStore memory, String userText, String reply) {
         if (reply == null || reply.isBlank()) {
             return;
         }
-        List<Msg> conversation = List.of(
-                Msg.builder().role(MsgRole.USER).textContent(userText).build(),
-                Msg.builder().role(MsgRole.ASSISTANT).textContent(reply).build());
-        Mono<Void> recording = memory.record(conversation)
+        Mono<Void> recording = memory.record(userText, reply)
                 .timeout(properties.getTimeout())
                 .onErrorResume(error -> {
                     log.warn("[mem0] 记忆写入失败：error={}", error.getClass().getSimpleName());

@@ -1,19 +1,18 @@
 package org.example.scaffold.longterm;
 
-import io.agentscope.core.memory.LongTermMemory;
 import io.agentscope.core.memory.mem0.Mem0ApiType;
-import io.agentscope.core.memory.mem0.Mem0LongTermMemory;
+import io.agentscope.core.memory.mem0.Mem0Client;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.example.scaffold.properties.LongTermMemoryProperties;
 
 /**
- * Mem0 长期记忆提供方：按 userId 构建并缓存 {@link Mem0LongTermMemory}，缓存数量有界。
+ * Mem0 长期记忆提供方：按 userId 构建并缓存 {@link Mem0LongTermMemoryStore}，缓存数量有界。
  */
 public class Mem0LongTermMemoryProvider implements LongTermMemoryProvider {
 
     private final LongTermMemoryProperties properties;
-    private final Map<String, LongTermMemory> cache;
+    private final Map<String, LongTermMemoryStore> cache;
 
     /**
      * 创建 Mem0 提供方并校验必填配置。
@@ -26,31 +25,29 @@ public class Mem0LongTermMemoryProvider implements LongTermMemoryProvider {
         int max = Math.max(1, properties.getMaxUserInstances());
         this.cache = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, LongTermMemory> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<String, LongTermMemoryStore> eldest) {
                 return size() > max;
             }
         };
     }
 
     @Override
-    public synchronized LongTermMemory forUser(String userId) {
+    public synchronized LongTermMemoryStore forUser(String userId) {
         String key = userId == null || userId.isBlank() ? "anonymous" : userId;
         return cache.computeIfAbsent(key, this::build);
     }
 
-    private LongTermMemory build(String userId) {
+    private LongTermMemoryStore build(String userId) {
         Mem0ApiType apiType = "self-hosted".equalsIgnoreCase(properties.getApiType())
                 ? Mem0ApiType.SELF_HOSTED
                 : Mem0ApiType.PLATFORM;
-        return Mem0LongTermMemory.builder()
-                .agentName(properties.getAgentName())
-                .userId(userId)
-                .apiBaseUrl(properties.getApiBaseUrl())
-                .apiKey(properties.getApiKey())
-                .timeout(properties.getTimeout())
-                .apiType(apiType)
-                .metadata(properties.getMetadata())
-                .build();
+        Mem0Client client = new Mem0Client(
+                properties.getApiBaseUrl(),
+                properties.getApiKey(),
+                apiType,
+                properties.getTimeout());
+        return new Mem0LongTermMemoryStore(
+                client, userId, properties.getAgentName(), properties.getMetadata());
     }
 
     private static void validate(LongTermMemoryProperties properties) {

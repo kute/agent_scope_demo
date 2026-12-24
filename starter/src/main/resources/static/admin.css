@@ -1,85 +1,85 @@
 /* ============================================================================
- * Agent 管理后台样式 — 与聊天页同一套「观测台」设计系统
- *   - 冷雾纸底 + 玉青信号 + 黄铜注意力 + 宋体标题 + 孔径光环
+ * Agent 管理后台样式 — 与聊天页同一套「极地磨砂」设计系统
+ *   - 冷雾蓝底 + 电光靛蓝信号 + 紫罗兰点缀 + 宋体标题 + 孔径光环
  *   - 仪表轨导航 / 圆角内容工作台 / 滚动收缩的玻璃头部 / 分层卡片
  *   - 自动跟随系统浅色 / 深色（color-scheme + light-dark()），零外部依赖
  * ========================================================================== */
 
 :root {
   color-scheme: light dark;
-  accent-color: light-dark(#0c7a6b, #5ad6bc);
+  accent-color: light-dark(#2563eb, #7aa7ff);
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --font-display: 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'STSong', 'SimSun', serif;
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
-  /* 信号色：玉青（主）/ 黄铜（注意）/ 朱陶（警示） */
-  --primary: light-dark(#0b7264, #5ad6bc);
-  --primary-hover: light-dark(#095e53, #7ae3cc);
-  --primary-soft: light-dark(#e2f3ef, #10322d);
-  --primary-border: light-dark(#b4ddd4, #21514a);
-  --primary-solid: light-dark(#0c7a6b, #47c9ae);
-  --primary-solid-hover: light-dark(#0a655a, #63d9c0);
-  --on-primary: light-dark(#ffffff, #04201c);
+  /* 信号色：电光靛蓝（主）/ 紫罗兰（点缀）/ 朱红（警示）/ 青蓝（成功） */
+  --primary: light-dark(#1f4fd8, #7aa7ff);
+  --primary-hover: light-dark(#183fb8, #98baff);
+  --primary-soft: light-dark(#e3eaff, #131d3a);
+  --primary-border: light-dark(#b6c7fb, #2a3f77);
+  --primary-solid: light-dark(#2557e0, #5b8cff);
+  --primary-solid-hover: light-dark(#1c46c4, #7aa2ff);
+  --on-primary: light-dark(#ffffff, #04102e);
 
-  --brass: light-dark(#985a12, #e9b25e);
-  --brass-soft: light-dark(#f9eedc, #33260f);
-  --brass-border: light-dark(#e6c68f, #5c431d);
-  --brass-solid: light-dark(#b06a17, #f0b558);
+  --brass: light-dark(#6d28d9, #b79cff);
+  --brass-soft: light-dark(#efeaff, #1f1738);
+  --brass-border: light-dark(#cdbcff, #453585);
+  --brass-solid: light-dark(#7c3aed, #a78bfa);
 
   --danger: light-dark(#b93a2c, #f2907f);
   --danger-solid: light-dark(#be3a2b, #e36a58);
   --on-danger: light-dark(#ffffff, #200705);
-  --warning: light-dark(#985a12, #e9b25e);
-  --success: light-dark(#0b7264, #5ad6bc);
-  --success-soft: light-dark(#e2f3ef, #10322d);
-  --success-border: light-dark(#b4ddd4, #21514a);
+  --warning: light-dark(#9a5b0c, #f0b45c);
+  --success: light-dark(#0d6e8c, #56cdf2);
+  --success-soft: light-dark(#e0f2fa, #0c2a38);
+  --success-border: light-dark(#b0d8ea, #1f4d63);
 
   /* 背景氛围 */
-  --bg-base: light-dark(#e9eef0, #060b0e);
-  --bg-glow-1: light-dark(rgba(12, 122, 107, 0.2), rgba(74, 205, 180, 0.18));
-  --bg-glow-2: light-dark(rgba(176, 106, 23, 0.13), rgba(240, 181, 88, 0.11));
-  --bg-glow-3: light-dark(rgba(30, 78, 96, 0.14), rgba(38, 120, 130, 0.2));
-  --bg-grid: light-dark(rgba(12, 46, 46, 0.055), rgba(150, 200, 196, 0.065));
+  --bg-base: light-dark(#eaf0f8, #070b14);
+  --bg-glow-1: light-dark(rgba(37, 99, 235, 0.2), rgba(79, 124, 255, 0.28));
+  --bg-glow-2: light-dark(rgba(124, 58, 237, 0.14), rgba(147, 102, 255, 0.22));
+  --bg-glow-3: light-dark(rgba(6, 182, 212, 0.13), rgba(34, 211, 238, 0.17));
+  --bg-grid: light-dark(rgba(30, 58, 138, 0.06), rgba(147, 178, 255, 0.07));
   --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
 
-  /* 表面与层次 */
-  --surface-page: light-dark(#f2f5f6, #0a1014);
-  --surface-sidebar: light-dark(rgba(248, 251, 251, 0.72), rgba(13, 22, 27, 0.74));
-  --surface-glass: light-dark(rgba(255, 255, 255, 0.72), rgba(17, 28, 34, 0.66));
-  --surface-card: light-dark(#ffffff, #111b21);
-  --surface-elevated: light-dark(#ffffff, #152129);
-  --surface-subtle: light-dark(#eef3f4, #0f1a20);
-  --surface-hover: light-dark(#e6eef0, #16262e);
-  --surface-active: light-dark(#d9efea, #11352f);
-  --surface-code: light-dark(#eff4f5, #08121a);
-  --surface-inline-code: light-dark(#e9eff1, #17262e);
-  --surface-input: light-dark(#ffffff, #0d171d);
+  /* 表面与层次：半透明磨砂玻璃，让背景光晕透出 */
+  --surface-page: light-dark(rgba(244, 247, 252, 0.56), rgba(12, 18, 36, 0.5));
+  --surface-sidebar: light-dark(rgba(250, 252, 255, 0.58), rgba(14, 21, 42, 0.54));
+  --surface-glass: light-dark(rgba(255, 255, 255, 0.62), rgba(22, 32, 60, 0.58));
+  --surface-card: light-dark(rgba(255, 255, 255, 0.72), rgba(22, 32, 60, 0.66));
+  --surface-elevated: light-dark(rgba(255, 255, 255, 0.86), rgba(24, 35, 66, 0.8));
+  --surface-subtle: light-dark(rgba(232, 238, 248, 0.7), rgba(15, 22, 42, 0.7));
+  --surface-hover: light-dark(rgba(224, 233, 248, 0.8), rgba(28, 40, 74, 0.7));
+  --surface-active: light-dark(rgba(219, 230, 255, 0.85), rgba(30, 48, 100, 0.65));
+  --surface-code: light-dark(rgba(237, 242, 250, 0.8), rgba(8, 12, 26, 0.8));
+  --surface-inline-code: light-dark(#e5ecf8, #17233f);
+  --surface-input: light-dark(rgba(255, 255, 255, 0.9), rgba(11, 17, 32, 0.85));
 
   /* 描边 */
-  --border: light-dark(#d7e1e3, #1e2f38);
-  --border-strong: light-dark(#b8c8cc, #2e4450);
-  --border-subtle: light-dark(#e5ecee, #16242c);
-  --border-glow: light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.06));
+  --border: light-dark(#d2dcee, #223156);
+  --border-strong: light-dark(#afbfdc, #34497a);
+  --border-subtle: light-dark(#e0e8f4, #182444);
+  --border-glow: light-dark(rgba(255, 255, 255, 0.85), rgba(190, 215, 255, 0.14));
 
   /* 文本 */
-  --text: light-dark(#17252c, #e3ecef);
-  --text-strong: light-dark(#081216, #f5fbfa);
-  --text-secondary: light-dark(#465762, #a7b9c1);
-  --text-muted: light-dark(#5a6b76, #8b9ea8);
-  --text-placeholder: light-dark(#6b7c87, #7f929c);
+  --text: light-dark(#182338, #e4ecfb);
+  --text-strong: light-dark(#0a1326, #f6f9ff);
+  --text-secondary: light-dark(#44536e, #a9bbd9);
+  --text-muted: light-dark(#56657f, #8b9dbd);
+  --text-placeholder: light-dark(#5d6c86, #7d8fae);
 
   /* 阴影与焦点 */
-  --shadow-xs: 0 1px 2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.4));
-  --shadow-sm: 0 1px 2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.4)),
-    0 2px 8px -2px light-dark(rgba(10, 32, 36, 0.06), rgba(0, 0, 0, 0.3));
-  --shadow-md: 0 18px 40px -24px light-dark(rgba(8, 34, 36, 0.34), rgba(0, 0, 0, 0.8)),
-    0 2px 8px -4px light-dark(rgba(8, 34, 36, 0.1), rgba(0, 0, 0, 0.4));
-  --shadow-lg: 0 40px 90px -34px light-dark(rgba(8, 34, 36, 0.45), rgba(0, 0, 0, 0.92)),
-    0 6px 18px -8px light-dark(rgba(8, 34, 36, 0.12), rgba(0, 0, 0, 0.5));
-  --shadow-focus: 0 0 0 3px light-dark(rgba(12, 122, 107, 0.18), rgba(90, 214, 188, 0.26));
-  --focus-ring: light-dark(rgba(12, 122, 107, 0.5), rgba(90, 214, 188, 0.7));
+  --shadow-xs: 0 1px 2px light-dark(rgba(15, 30, 70, 0.07), rgba(0, 0, 0, 0.45));
+  --shadow-sm: 0 1px 2px light-dark(rgba(15, 30, 70, 0.07), rgba(0, 0, 0, 0.45)),
+    0 2px 8px -2px light-dark(rgba(15, 30, 70, 0.07), rgba(0, 0, 0, 0.35));
+  --shadow-md: 0 18px 40px -24px light-dark(rgba(14, 26, 68, 0.38), rgba(0, 0, 0, 0.85)),
+    0 2px 8px -4px light-dark(rgba(14, 26, 68, 0.1), rgba(0, 0, 0, 0.45));
+  --shadow-lg: 0 40px 90px -34px light-dark(rgba(14, 26, 68, 0.48), rgba(0, 0, 0, 0.95)),
+    0 6px 18px -8px light-dark(rgba(14, 26, 68, 0.12), rgba(0, 0, 0, 0.55));
+  --shadow-focus: 0 0 0 3px light-dark(rgba(37, 99, 235, 0.22), rgba(122, 167, 255, 0.3));
+  --focus-ring: light-dark(rgba(37, 99, 235, 0.55), rgba(122, 167, 255, 0.75));
 
   --radius-sm: 8px;
   --radius: 12px;
@@ -369,10 +369,10 @@ code {
   border-radius: 24px;
   background: linear-gradient(
     180deg,
-    color-mix(in oklab, var(--surface-elevated) 88%, transparent),
-    color-mix(in oklab, var(--surface-card) 78%, transparent)
+    color-mix(in oklab, var(--surface-elevated) 80%, transparent),
+    color-mix(in oklab, var(--surface-card) 68%, transparent)
   );
-  backdrop-filter: blur(22px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.4);
   box-shadow: var(--shadow-lg), inset 0 1px 0 var(--border-glow);
   overflow: hidden;
 
@@ -560,7 +560,7 @@ input[type='number'] {
   background:
     radial-gradient(120% 50% at 0% 0%, color-mix(in oklab, var(--primary) 12%, transparent), transparent 62%),
     linear-gradient(180deg, var(--surface-sidebar), color-mix(in oklab, var(--surface-sidebar) 88%, transparent));
-  backdrop-filter: blur(22px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.35);
   box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
   overflow-y: auto;
   scrollbar-width: thin;
@@ -700,7 +700,8 @@ input[type='number'] {
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  background: var(--surface-page);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--surface-page) 88%, transparent), var(--surface-page));
+  backdrop-filter: blur(24px) saturate(1.35);
   box-shadow: var(--shadow-md), inset 0 1px 0 var(--border-glow);
   overflow: clip;
 }
@@ -714,8 +715,9 @@ input[type='number'] {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 28px;
-  background: color-mix(in oklab, var(--surface-page) 68%, transparent);
-  backdrop-filter: blur(18px) saturate(1.25);
+  background: color-mix(in oklab, var(--surface-glass) 62%, transparent);
+  backdrop-filter: blur(20px) saturate(1.35);
+  box-shadow: inset 0 1px 0 var(--border-glow);
   border-bottom: 1px solid color-mix(in oklab, var(--border-subtle) 85%, transparent);
   transition: border-color 0.24s ease, box-shadow 0.24s ease, background-color 0.24s ease,
     padding 0.24s var(--ease-out);
@@ -724,7 +726,7 @@ input[type='number'] {
 body.is-scrolled .content-head {
   background: color-mix(in oklab, var(--surface-glass) 92%, transparent);
   border-bottom-color: var(--border);
-  box-shadow: 0 12px 28px -22px light-dark(rgba(8, 34, 36, 0.7), rgba(0, 0, 0, 0.95));
+  box-shadow: 0 12px 28px -22px light-dark(rgba(14, 26, 68, 0.7), rgba(0, 0, 0, 0.95));
   padding-block: 11px;
 }
 
@@ -795,7 +797,7 @@ body.is-scrolled .content-head {
     color-mix(in oklab, var(--surface-elevated) 88%, transparent),
     color-mix(in oklab, var(--surface-card) 80%, transparent)
   );
-  backdrop-filter: blur(10px);
+  backdrop-filter: blur(16px) saturate(1.3);
   padding: 18px 20px;
   box-shadow: var(--shadow-sm), inset 0 1px 0 var(--border-glow);
   overflow-x: auto;

@@ -1,3 +1,13 @@
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/kute/agent_scope_demo) | 
+[English](https://zdoc.app/en/kute/agent_scope_demo) | 
+[Español](https://zdoc.app/es/kute/agent_scope_demo) | 
+[Français](https://zdoc.app/fr/kute/agent_scope_demo) | 
+[日本語](https://zdoc.app/ja/kute/agent_scope_demo) | 
+[한국어](https://zdoc.app/ko/kute/agent_scope_demo) | 
+[Português](https://zdoc.app/pt/kute/agent_scope_demo) | 
+[Русский](https://zdoc.app/ru/kute/agent_scope_demo)
+
 # agent_scope_demo
 
 基于 **AgentScope Java 2.0.5** 与 **Spring Boot 3.1.12** 的基础 Agent 脚手架，覆盖核心组件与 Harness 能力。
